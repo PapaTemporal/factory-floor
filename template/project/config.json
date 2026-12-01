@@ -1,0 +1,46 @@
+{
+  "rounds": 5,
+
+  "share": false,
+
+  "ladder": ["opus", "sonnet"],
+  "tiers": { "top": "opus", "strong": "opus", "standard": "sonnet" },
+  "escalate_up_to": "strong",
+  "watch": {},
+
+  "routing": {
+    "intake":          { "small": "top medium",      "standard": "top medium",      "hard": "top medium" },
+    "spec-writer":     { "small": "top high",        "standard": "top high",        "hard": "top high" },
+    "builder":         { "small": "standard medium", "standard": "strong high",     "hard": "strong xhigh" },
+    "review-security": { "small": "strong high",     "standard": "strong high",     "hard": "strong high" },
+    "review-code":     { "small": "standard high",   "standard": "standard high",   "hard": "strong high" },
+    "review-ux":       { "small": "standard medium", "standard": "standard medium", "hard": "standard high" },
+    "review-ui":       { "small": "standard medium", "standard": "standard medium", "hard": "standard high" },
+    "approver":        { "small": "strong high",     "standard": "strong high",     "hard": "strong high" }
+  },
+  "needs_strong": ["intake", "spec-writer", "review-security", "approver", "builder:hard"],
+
+  "reviewers": { "security": "always", "code": "always", "ux": "ui", "ui": "ui" },
+  "surfaces": { "ui": ["*.css", "*.scss", "*.html", "*.svelte", "*.vue", "*.tsx", "*.jsx", "*.astro", "*.storyboard", "*.xib"] },
+
+  "agent_prefix": "factory-",
+  "protected": ["factory/*", ".claude/agents/factory-*", ".claude/skills/factory/*", ".claude/skills/factory-setup/*"],
+
+  "links": [],
+  "notes": ["*.md", "*.txt", "docs/*"],
+
+  "rebuild": [],
+  "rebuild_name": "the app",
+  "app_paths": [],
+
+  "talk": { "model": "opus", "effort": "medium" },
+  "lessons": { "window": 10, "active_at": 2, "spec_at": 3, "most": 5, "permanent": 5, "fade": 8, "judge_after": 5, "recurred": 2, "hints": 2, "labels_shown": 24 },
+
+  "runner": ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--model", "sonnet", "--effort", "medium"],
+  "runner_env": { "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "10800000" },
+
+  "prices_usd_per_mtok": {
+    "claude-opus-5-5":   { "input": 4.0, "output": 20.0, "cache_write_5m": 5.0, "cache_write_1h": 8.0, "cache_read": 0.20 },
+    "claude-sonnet-5-5": { "input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.10 }
+  }
+}

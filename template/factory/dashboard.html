@@ -1,0 +1,2004 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory</title>
+<!--
+  The factory's board. One file: nothing to install, nothing fetched from anywhere but its own folder.
+
+    python3 factory/serve.py        starts it, and says the address to open
+
+  Every 2 seconds it reads board.json (which factory.py writes) and machine.json (how many jobs this computer
+  runs at once). With a card open it also reads that job's folder under jobs/, as the server lists it, so
+  every markdown file there can be read as it lands: first "At a glance", the summary each file opens with.
+
+  Under the lanes is the floor (floor.js, three.js from vendor/): the same jobs as a little crew room seen from
+  the front, one agent of each kind with every job it has as a folder on its desk, the rest hanging out in the
+  lounge, and a job that waits for a person in the inbox on the desk marked YOU. The board is whole without it.
+
+  The first lane is the To do list (backlog.md): add a request, reword it, pick some and run them, or all;
+  a line told to run starts when this computer has room for one more job. A job that waits for a person is
+  answered here too: approve it, send it back with a note, answer its questions, drop it. serve.py takes each of
+  those (api/do), has factory.py make the move, and starts a Claude session to carry the job on. *Talk it through*
+  (the bar, the To do lane, Quinn on the floor) opens the Talk panel: a conversation with Quinn, the producer, read
+  through api/talks and api/talk (talk.py), its notes beside it, and *Put it on the list* for what it settled. Served
+  by something that only serves files, the page still shows everything and offers the commands to copy.
+
+  What this factory is called, the branch it merges into and whether it can rebuild anything come from the server
+  (api/state: name, base, rebuild_name, can_rebuild, shared). Everything that comes from a file or the server is
+  escaped on its way in.
+-->
+<style>
+:root {
+  --ground: #141518; --plate: #1b1d21; --plate-2: #24272c; --plate-3: #2c3036; --well: #0f1012;
+  --rule: #2e3137; --rule-2: #3a3e45;
+  --ink: #e4e6ea; --ink-2: #c3c7ce; --faint: #9da3ad;
+  --signal: #f0a73b; --signal-bg: #2a2723; --signal-bg-2: #322c24;   /* amber means one thing here: a person is needed */
+  --pass: #5fd38d; --pass-bg: #1f372b; --changes: #f07a6e; --changes-bg: #402726;
+  /* a job's state, on its card's edge and its lane's top: being worked on, waiting for another job (amber: for you; green: done) */
+  --live: #6cb2ff; --hold: #a79ef0;
+  /* what kind of job it is: where it could go wrong, and that it changes what a person sees */
+  --risk: #ff9166; --ui: #6fd6c6;
+  --sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --hair: 1px solid var(--rule); --edge: 1px solid var(--rule-2);      /* every line between two things, and round a control */
+  --bar: 44px;
+}
+/* ── the ground: one column, the window's own height; the lanes scroll, the page never does ─────────────────── */
+html { height: 100%; color-scheme: dark; background: var(--ground); }
+body { height: 100%; margin: 0; overflow: hidden; display: flex; flex-direction: column; color: var(--ink); font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+button { appearance: none; margin: 0; padding: 0; border: none; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+:focus-visible { outline: solid 2px var(--ink); outline-offset: -2px; }
+/* what many parts share, said once */
+.tnotes .empty, .panel .note, .panel .nets, .todo .note, .talks .none { font-size: 12px; color: var(--faint); }
+.or, .offer .ctx { color: var(--ink-2); font-size: 12px; }
+.usepop small, .job .eta small, .yours .cmd small { color: var(--faint); font-size: 10.5px; }
+.label, .doc .tldr dt, .offer .ctx b { color: var(--faint); letter-spacing: .08em; }
+.top h1, .state span:last-child, .lane > header .who, .job .id span, .fold.shut .job .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* one line, cut short with an ellipsis */
+.label, .top h1, .floor .cap b, .lane > header .name, .round > *, .doc .tldr dt, .doc h2, .doc .stamp, .doc .glance > button, .offer .ctx b, .tnotes h3, .lbody h3, .lesson .state, .lbody summary { text-transform: uppercase; }      /* set in capitals */
+.led, .job .busy::before, .files .dot, .tk .dot, .thinking .dot, #talk-btn .dot { block-size: 7px; inline-size: 7px; border-radius: 100%; }      /* a dot */
+.limitbar, .top, .use > button, .usepop .bar, .state, .tools, .todo .acts, .item .foot, .row, .job .id, .cardacts, .round > *, .files button, .talk > header, .tk small, .thinking, .learnt > header { align-items: center; display: flex; }      /* things in a row, level */
+.limitbar, .top, .todo .add, .todo .acts, .item, .lane > header, .job, .cardacts, .reader > header, .doc h2, .doc .glance, .talk > header, .talks .new, .tk, .learnt > header, .lbody h3, .lesson, .hintrow { border-bottom: var(--hair); }      /* a hairline under it */
+.top, .panel, .limitbar { flex: none; }
+/* the usage limit: jobs it stopped, until when, and what happens then (violet while it waits on the clock, amber once
+   it waits on the person) */
+.limitbar { flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px; background: var(--plate); box-shadow: inset 3px 0 0 var(--hold); font-size: 12.5px; color: var(--ink-2); }
+.limitbar.you { box-shadow: inset 3px 0 0 var(--signal); background: var(--signal-bg); }
+.limitbar b { color: var(--ink); font-weight: 600; }
+.limitbar .what { flex: 1 1 320px; min-width: 0; }
+.limitbar .said { margin: 0; flex-basis: 100%; }
+.lanes { flex: 1 1 0; min-height: 0; overflow: auto; }
+.label { font: 500 10.5px/1.2 var(--mono); }
+
+/* ── the bar ─────────────────────────────────────────────────────────────── */
+.top { height: var(--bar); gap: 12px; padding: 0 14px; }
+.top h1 { margin: 0; flex: 0 1 auto; min-width: 7ch; max-width: 22vw; font: 600 11.5px var(--mono); letter-spacing: .1em; }
+.top h1 span { color: var(--faint); font-weight: 400; }
+.top h1 b { font-weight: inherit; }
+/* the plan's usage: a meter in the bar, the whole of /usage on hover or focus */
+.use { margin-left: auto; position: relative; flex: none; }
+.use + .state { margin-left: 4px; }
+.use > button { gap: 8px; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--faint); font: 11.5px var(--mono); cursor: default; }
+.use > button:hover, .use > button:focus-visible, .use:focus-within > button { border-color: var(--rule-2); color: var(--ink-2); }
+.use .m { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.use .m b { font-weight: 500; color: var(--ink-2); }
+.use .m.warn b { color: var(--risk); } .use .m.full b { color: var(--changes); }
+.meter { display: inline-block; width: 34px; height: 6px; border-radius: 1px; background: var(--plate-3); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--live); }
+.m.warn .meter i, .meter.warn i { background: var(--risk); } .m.full .meter i, .meter.full i { background: var(--changes); }
+.use.old > button { opacity: .6; }
+.usepop { display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 6; width: 340px; max-width: calc(100vw - 20px); padding: 12px 14px 10px; background: var(--well); border: var(--edge); border-radius: 4px; font: 12px/1.5 var(--mono); color: var(--ink-2); box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.use:hover .usepop, .use:focus-within .usepop { display: block; }
+.usepop .w { margin: 0 0 11px; }
+.usepop .w > span { display: block; color: var(--ink); }
+.usepop .bar { gap: 10px; margin: 3px 0 1px; }
+.usepop .bar .meter { flex: 1; width: auto; height: 9px; }
+.usepop .bar b { font-weight: 500; white-space: nowrap; }
+.usepop small { display: block; font-size: 11.5px; }
+.usepop .src { margin: 2px 0 0; padding-top: 8px; border-top: var(--hair); color: var(--faint); font: 11.5px/1.45 var(--sans); }
+.state { margin-left: auto; gap: 8px; font: 11.5px var(--mono); color: var(--faint); min-width: 0; }
+.state b { font-weight: 500; color: var(--signal); }
+
+.led { flex: none; background: var(--plate-3); }
+.led.on { background: var(--pass); }
+.led.off { background: var(--changes); }
+.tools { gap: 8px; flex: none; }
+.panel { position: fixed; top: var(--bar); left: 14px; z-index: 4; width: min(540px, calc(100vw - 28px)); padding: 12px 14px 13px; background: var(--plate); border: var(--edge); border-top: 0; border-radius: 0 0 3px 3px; }
+.panel p { margin: 4px 0 2px; color: var(--ink-2); max-width: 62ch; }
+.panel .at { font: 12.5px var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: all; }
+.panel .at b { font-weight: 500; }
+.panel .at span { color: var(--faint); user-select: none; }
+.panel .code { margin: 6px 0 8px; font: 600 22px var(--mono); letter-spacing: .14em; color: var(--ink); user-select: all; }
+.panel .pass { margin: 12px 0 4px; padding-top: 10px; border-top: var(--hair); }
+.panel .pass label { display: block; margin: 0 0 6px; color: var(--ink-2); }
+.panel .pass .row { margin: 0; }
+.panel .pass input { flex: 1 1 180px; min-width: 0; min-height: 32px; padding: 0 9px; background: var(--well); color: var(--ink); border: var(--edge); border-radius: 3px; font: 13px var(--sans); }
+.panel .pass input::placeholder { color: var(--faint); }
+.panel .warn { color: var(--ink); }
+.panel .sub { display: block; margin: 0 0 4px; color: var(--ink-2); }
+.panel .steps { margin: 6px 0 4px; padding-left: 20px; color: var(--ink-2); max-width: 62ch; }
+.panel .steps li { margin: 0 0 6px; }
+.panel .steps b, .panel p b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.panel .nets { margin-top: 8px; }
+.panel .nets span { margin-right: 12px; white-space: nowrap; color: var(--ink-2); }
+.panel .nets i { font-style: normal; color: var(--faint); }
+.panel .link { min-height: 24px; color: var(--faint); text-decoration: underline; text-underline-offset: 2px; font-size: 12px; }
+.panel .link:hover, .panel .link:focus-visible { color: var(--ink); }
+.panel .shut { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--faint); font-size: 18px; line-height: 32px; cursor: pointer; border-radius: 3px; }
+.panel .shut:hover, .panel .shut:focus-visible { color: var(--ink); background: var(--well); }
+
+/* ── the floor: the same jobs as a little crew room (floor.js) ───────────── */
+.floor { flex: none; position: relative; height: clamp(200px, 46vh, 620px); border-top: var(--edge); background: var(--well); overflow: hidden; }
+body.no-floor .floor, body.no-floor #floor-toggle { display: none; }
+body.floor-off .floor { display: none; }
+.floor canvas { display: block; width: 100%; height: 100%; }
+.floor .tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.floor .cap { position: absolute; left: 12px; top: 9px; font: 11px/1.3 var(--mono); color: var(--faint); pointer-events: none; }
+.floor .cap b { font-weight: 600; letter-spacing: .1em; color: var(--ink); }
+.floor .cap i { font-style: normal; color: var(--signal); }
+.tag { position: absolute; transform: translate(-50%, -100%); pointer-events: auto; padding: 3px 5px 3px; font: 500 10px/1 var(--mono); white-space: nowrap; color: var(--ink-2); background: rgba(15, 16, 18, .84); border: var(--edge); border-radius: 2px; }
+.tag b { margin-right: 5px; font-weight: 600; color: var(--ink); }
+.tag:hover { border-color: var(--ink-2); color: var(--ink); }
+.tag.wait { color: var(--signal); background: var(--signal-bg); border-color: var(--signal); }
+.tag.wait b { color: var(--signal); }
+.tag.limit, .tag.held { color: var(--hold); border-color: var(--hold); }
+.tag [data-job] { margin-left: 5px; font-weight: 600; cursor: pointer; }
+.tag [data-job]:hover { text-decoration: underline; }
+.tag i, .tag em { margin-left: 5px; font-style: normal; }
+.tag em { color: var(--faint); }
+.tag.idle { opacity: .72; }
+.tag.pass { color: var(--pass); } .tag.changes { color: var(--changes); }
+.tag.off { opacity: 0; }
+.floor.small .tag:not(.wait) { display: none; }
+#floor-toggle { flex: none; }
+#floor-full { position: absolute; right: 10px; top: 5px; z-index: 1; }
+body.floor-full .floor { position: fixed; inset: 0; z-index: 3; height: auto; border-top: 0; }      /* under the open job (5), over everything else */
+
+/* ── the list: requests waiting to be run ────────────────────────────────── */
+#board { display: contents; }
+.todo .add { padding: 10px 12px 11px; background: var(--plate); }
+.todo .add textarea { margin: 0; }
+.todo .acts { flex-wrap: wrap; gap: 6px; padding: 9px 12px; }
+.todo .note { padding: 10px 12px 12px; line-height: 1.45; }
+.todo .note code { font-size: 11px; }
+.item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 9px; padding: 10px 12px 9px; background: var(--plate); }
+.item .pick { display: flex; align-items: flex-start; padding-top: 2px; cursor: pointer; }
+.item input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.item .text { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.item .foot { grid-column: 2; flex-wrap: wrap; gap: 4px 10px; margin-top: 3px; min-height: 24px; }
+.item .foot .label { margin-right: auto; }
+.item .foot .btn.quiet { min-height: 24px; font-size: 11.5px; }
+.item.queued { box-shadow: inset 2px 0 0 var(--ink-2); }
+.item.queued .text { grid-column: 1 / -1; }
+.item.queued .foot { grid-column: 1 / -1; }
+.item.editing { grid-template-columns: minmax(0, 1fr); }
+.item.editing .foot { grid-column: 1; margin-top: 7px; }
+
+/* ── what a person does here: a button, a note, what came of it ──────────── */
+.btn { display: inline-flex; align-items: center; min-height: 28px; padding: 0 11px; border: var(--edge); border-radius: 3px; background: var(--well); font: 500 12px var(--sans); color: var(--ink); white-space: nowrap; }
+.btn:hover { border-color: var(--faint); }
+a.btn { text-decoration: none; }
+.btn.go { background: var(--signal); border-color: var(--signal); color: #1b1407; font-weight: 600; }
+.btn.solid { background: var(--ink); border-color: var(--ink); color: var(--ground); font-weight: 600; }
+.btn.go:hover, .btn.solid:hover { filter: brightness(1.08); }
+.btn.quiet { background: none; border-color: transparent; padding: 0 4px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.btn.quiet:hover { color: var(--ink); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.go:focus-visible, .btn.solid:focus-visible { outline-offset: 2px; }
+textarea { display: block; width: 100%; margin: 4px 0 0; padding: 7px 9px; background: var(--well); color: var(--ink); border: var(--edge); border-radius: 3px; font: 13px/1.45 var(--sans); resize: vertical; }
+textarea::placeholder { color: var(--faint); }
+.row { flex-wrap: wrap; gap: 6px 8px; margin: 7px 0 0; }
+.row .end { margin-left: auto; }
+.said { margin: 7px 0 0; font-size: 12px; color: var(--pass); }
+.said.bad { color: var(--changes); }
+
+/* ── the board: six lanes that share their hairlines ─────────────────────── */
+.board { display: grid; grid-template-columns: var(--cols, minmax(0, 1.2fr) repeat(3, minmax(0, .8fr)) repeat(5, minmax(0, 1.1fr))); gap: 1px; background: var(--rule); min-height: 100%; }      /* --cols: drawBoard, by which lanes hold a job */
+.lane { background: var(--ground); min-width: 0; }
+.lane > header { position: sticky; top: 0; z-index: 1; background: var(--ground); padding: 10px 12px 9px; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+.lane > header .name { font: 600 11px/1.3 var(--mono); letter-spacing: .1em; color: var(--ink); }
+.lane > header .name i { font-style: normal; font-weight: 400; color: var(--faint); margin-right: 7px; }
+.lane > header .n { font: 11px/1.3 var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lane > header .who { grid-column: 1 / -1; font: 10.5px/1.3 var(--mono); color: var(--faint); }
+.lane.waiting > header .name, .lane.waiting > header .n { color: var(--signal); }
+.lane.has > header { box-shadow: inset 0 2px 0 var(--k, var(--rule-2)); }
+.lane.has > header .n { min-width: 18px; padding: 0 5px; border-radius: 2px; text-align: center; color: var(--ground); background: var(--k, var(--ink-2)); font-weight: 600; }
+.lane[data-kind="work"] { --k: var(--live); } .lane[data-kind="hold"] { --k: var(--hold); } .lane[data-kind="you"] { --k: var(--signal); } .lane[data-kind="done"] { --k: var(--pass); }
+@media (min-width: 1080px) {      /* a lane with nothing in it: a rail with its name down it */
+  .lane.empty { background: var(--well); }
+  .lane.empty > header { display: flex; justify-content: center; padding: 11px 0 0; border-bottom: 0; background: none; }
+  .lane.empty > header .name { writing-mode: vertical-rl; font-weight: 500; color: var(--faint); white-space: nowrap; }
+  .lane.empty > header .name i { margin: 0 0 8px; }
+  .lane.empty > header .n, .lane.empty > header .who { display: none; }
+}
+
+/* ── a job: a route card, flush in its lane ──────────────────────────────── */
+.job { display: block; width: 100%; padding: 11px 12px 12px 14px; background: var(--plate); box-shadow: inset 3px 0 0 var(--k, transparent); }
+.job.k-work { --k: var(--live); } .job.k-hold { --k: var(--hold); }
+.job:hover { background: var(--plate-2); }
+.job.open { background: var(--plate-2); box-shadow: inset 3px 0 0 var(--k, var(--ink)), inset 0 0 0 1px var(--rule-2); }
+.job .id { gap: 7px; font: 11px/1.3 var(--mono); color: var(--faint); }
+.job .id .sw { flex: none; width: 9px; height: 9px; border-radius: 2px; background: var(--job, var(--ink-2)); }      /* the job's own colour, as on the floor */
+.job .id b { font-weight: 600; color: var(--ink); }
+.job .id span { flex: 1; min-width: 5ch; }      /* the number is never cut */
+.job .id time { flex: none; }
+.job .id time i { font-style: normal; color: var(--ink-2); }
+.lane { container-type: inline-size; }
+.job .spent { margin-top: 7px; font: 10.5px/1.4 var(--mono); color: var(--faint); }
+.job .eta { margin-top: 7px; font: 11px/1.4 var(--mono); color: var(--ink-2); }
+.job .eta b { font-weight: 600; color: var(--ink); }
+.job .eta small { display: block; }
+.job .title { margin-top: 3px; font-weight: 600; font-size: 13.5px; line-height: 1.3; overflow-wrap: anywhere; }
+.job .line { margin-top: 7px; font-size: 12px; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
+.job .busy { font: 11px/1.4 var(--mono); color: var(--ink); }
+.job .busy::before, .files .dot { content: ''; display: inline-block; flex: none; background: var(--live); animation: tick 1.6s ease-in-out infinite; }
+.job .busy::before { margin-right: 7px; }
+@keyframes tick { 50% { opacity: .2; } }
+.lane[data-stage="merged"] .job .title { color: var(--ink-2); font-weight: 500; }
+.lane[data-stage="merged"] .job .line { color: var(--faint); }
+.acted .job { border-bottom: 0; }
+.cardacts { flex-wrap: wrap; gap: 2px 10px; padding: 0 12px 8px 14px; background: var(--plate); box-shadow: inset 3px 0 0 var(--k, transparent); }
+.cardacts.k-work { --k: var(--live); } .cardacts.k-hold { --k: var(--hold); }
+.cardacts .btn.quiet { min-height: 24px; font-size: 11.5px; color: var(--faint); }
+.cardacts .btn.quiet:hover { color: var(--ink); }
+.cardacts.asking { padding-top: 6px; background: var(--plate-2); }
+.cardacts .or { flex-basis: 100%; }
+.cardacts .btn:not(.quiet) { min-height: 26px; font-size: 11.5px; }
+.cardacts .said { flex-basis: 100%; margin: 4px 0 0; font-size: 12px; }
+.fold { position: relative; }
+.fold .job .id { padding-right: 24px; }      /* room for the chevron beside the time */
+.fold.shut .job { padding-bottom: 10px; }
+
+.chev { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 3px; color: var(--faint); }
+.chev:hover, .chev:focus-visible { color: var(--ink); background: var(--well); }
+.chev svg { transition: transform .15s ease; }
+.chev[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .chev svg { transition: none; } }
+
+.job.waiting { --k: var(--signal); background: var(--signal-bg); }
+.job.waiting:hover, .job.waiting.open { background: var(--signal-bg-2); }
+.job.waiting .line { color: var(--ink); }
+.job.waiting .line .label { color: var(--signal); margin-right: 6px; }
+.job .line .label { margin-right: 6px; }
+.job.k-hold .line .label { color: var(--hold); }
+/* what kind of job: how big, where it could go wrong, whether it changes what a person sees */
+.cats { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 8px; font: 10.5px/1.5 var(--mono); color: var(--ink-2); }
+.cat { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.cat i { flex: none; width: 7px; height: 7px; border-radius: 1px; background: var(--c, var(--ink-2)); }
+.cat i + i { margin-left: -3px; }
+.cat i.off { background: var(--rule-2); }
+.cat.risk { --c: var(--risk); } .cat.ui { --c: var(--ui); } .cat.none { color: var(--faint); }
+.cat.short { --c: var(--changes); color: var(--changes); }
+
+/* a review round: one strip of stamps, one cell per reviewer, filled in as each verdict lands */
+.rounds { margin-top: 8px; display: grid; gap: 3px; }
+.round { display: grid; grid-template-columns: 20px repeat(var(--n), minmax(0, 1fr)); gap: 1px; background: var(--rule-2); border: var(--edge); border-radius: 2px; }
+.round > * { height: 20px; justify-content: center; font: 500 10px/1 var(--mono); letter-spacing: .02em; white-space: nowrap; overflow: hidden; }
+.round.many { display: flex; flex-wrap: wrap; } .round.many > * { flex: 1 0 44px; } .round.many > .no { flex: none; width: 20px; }
+.round .no { background: var(--plate-3); color: var(--ink-2); }
+.rounds .before { font: 10.5px/1.5 var(--mono); color: var(--faint); }
+.stamp-cell { background: var(--well); color: var(--faint); }
+.stamp-cell.PASS { background: var(--pass-bg); color: var(--pass); }
+.stamp-cell.CHANGES { background: var(--changes-bg); color: var(--changes); }
+.stamp-cell.PASS::after { content: '✓'; margin-left: 3px; }
+.stamp-cell.CHANGES::after, .stamp-cell.FAIL::after { content: '✕'; margin-left: 3px; }
+.stamp-cell.FAIL { background: var(--changes-bg); color: var(--changes); }
+.stamp-cell.gate { border-right: var(--edge); }      /* the checks: a script's verdict, set apart from the reviewers' */
+.round.live .stamp-cell.pending { animation: wait 1.8s ease-in-out infinite; }
+@keyframes wait { 50% { opacity: .45; } }
+
+.more { display: block; width: 100%; padding: 9px 12px; font: 11px var(--mono); color: var(--faint); }
+.more:hover { color: var(--ink); }
+.hint { background: var(--ground); padding: 28px 14px 40px; color: var(--faint); max-width: none; }
+.hint p { margin: 0 0 6px; max-width: 60ch; }
+code { font: 12px var(--mono); color: var(--ink-2); background: var(--well); border: var(--hair); border-radius: 2px; padding: 1px 5px; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+/* ── the reader: one job's files ─────────────────────────────────────────── */
+.reader, .talk, .learnt { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); position: fixed; inset: 0 0 0 auto; border-left: var(--edge); background: var(--plate); visibility: hidden; transform: translateX(100%); transition: visibility 0s .16s, transform .16s ease-out; }      /* a sheet from the right: an open job, a talk, the lessons */
+.reader { width: min(900px, 100vw); z-index: 5; } .talk { width: min(1180px, 100vw); z-index: 6; } .learnt { width: min(980px, 100vw); z-index: 6; }
+.reader.on, .talk.on, .learnt.on { visibility: visible; transform: none; transition: transform .16s ease-out; }
+.reader .close, .talk .shut, .learnt .shut { flex: none; min-height: 30px; padding: 0 10px; border: var(--edge); border-radius: 3px; font: 11px var(--mono); color: var(--ink-2); }
+.reader .close:hover, .talk .shut:hover, .learnt .shut:hover { color: var(--ink); background: var(--plate-2); }
+.talk > header, .learnt > header { flex-wrap: wrap; gap: 6px 12px; padding: 10px 14px 10px 18px; }
+.talk > header h2, .learnt > header h2 { flex: 1 1 200px; min-width: 0; margin: 0; font-size: 15px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.talk > header small, .learnt > header small { display: block; font: 11px/1.4 var(--mono); color: var(--faint); }
+.reader > header { padding: 12px 14px 12px 18px; max-height: 48vh; overflow-y: auto; }      /* never so tall that the files under it are gone */
+.reader .head { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+.reader h2 { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.reader .meta { grid-column: 1 / -1; font: 11px/1.4 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+.reader .head .cats { margin-top: 1px; font-size: 11px; }
+.reader .close { grid-row: span 2; align-self: start; }
+.reader .asked { grid-column: 1 / -1; margin-top: 6px; color: var(--ink-2); max-width: 80ch; overflow-wrap: anywhere; }
+.reader .asked .label { display: block; margin-bottom: 2px; }
+.yours { margin-top: 10px; padding: 9px 11px 11px; background: var(--signal-bg); box-shadow: inset 3px 0 0 var(--signal); border-radius: 2px; }
+.yours > .label:first-child { color: var(--signal); }
+.yours p { margin: 3px 0 7px; color: var(--ink); max-width: 80ch; }
+.yours label { display: block; margin-top: 11px; color: var(--ink-2); }
+.driven { margin-top: 10px; padding: 9px 11px 10px; background: var(--plate-2); border-radius: 2px; }
+.driven p { margin: 3px 0 0; color: var(--ink-2); }
+/* Right now, a tab of the open job: who is at work on it and the last things it did */
+.doc .now .who { margin: 0; color: var(--ink-2); }
+.doc .now .who b { font-weight: 600; color: var(--ink); }
+.doc .now ol { list-style: none; margin: 6px 0 22px; padding: 0; font: 12px/1.6 var(--mono); color: var(--ink-2); max-width: none; }
+.doc .now li { display: flex; gap: 12px; min-width: 0; margin: 0; }
+.doc .now li time { flex: none; color: var(--faint); }
+.doc .now li span { overflow-wrap: anywhere; }
+.doc .now li:first-child span { color: var(--ink); }
+.doc .now.over .who b { font-weight: 500; }
+/* the short of it, over the files' own summaries */
+.doc .tldr { max-width: 76ch; margin: 0 0 4px; padding: 12px 14px 13px; background: var(--plate-2); border-radius: 3px; box-shadow: inset 3px 0 0 var(--k, var(--rule-2)); }
+.doc .tldr.k-work { --k: var(--live); } .doc .tldr.k-hold { --k: var(--hold); } .doc .tldr.k-you { --k: var(--signal); } .doc .tldr.k-done { --k: var(--pass); }
+.doc .tldr dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 16px; margin: 9px 0 0; }
+.doc .tldr dt { font: 500 10.5px/1.95 var(--mono); white-space: nowrap; }
+.doc .tldr dt.you { color: var(--signal); }
+.doc .tldr dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.doc .tldr dd ol { margin: 0; padding-left: 18px; }
+.doc .tldr dd small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--ink-2); }
+.doc .tldr .left { display: block; margin-top: 3px; font: 11.5px/1.6 var(--mono); color: var(--ink-2); }
+.doc .tldr .marks { font: 11.5px/1.75 var(--mono); color: var(--ink-2); }
+.doc .tldr .PASS { color: var(--pass); } .doc .tldr .CHANGES { color: var(--changes); } .doc .tldr .pending { color: var(--faint); }
+.doc .by-file { margin: 20px 0 0; }
+.driven a, .panel a { color: var(--ink); text-underline-offset: 3px; }
+.yours .cmd { display: inline-flex; align-items: center; min-height: 28px; margin: 0 6px 0 0; padding: 0 9px; border: var(--edge); border-radius: 3px; background: var(--well); font: 11.5px var(--mono); color: var(--ink); }
+.yours .cmd:hover { border-color: var(--faint); }
+.yours .cmd small { margin-left: 9px; }
+
+.reader .body { display: grid; grid-template-columns: 168px minmax(0, 1fr); min-height: 0; }
+.files { border-right: var(--hair); overflow: auto; padding: 8px 0 24px; }
+.files .label { padding: 12px 18px 4px; }
+.files button { justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 0 12px 0 18px; font: 12px var(--mono); color: var(--ink-2); }
+.files button:hover { background: var(--plate-2); color: var(--ink); }
+.files button.on { background: var(--plate-2); color: var(--ink); box-shadow: inset 2px 0 0 var(--ink); }
+.files button.tab { color: var(--ink); }
+.files button:disabled { color: var(--faint); cursor: default; background: none; }
+.files .PASS, .files .APPROVE { color: var(--pass); }
+.files .CHANGES, .files .ESCALATE { color: var(--changes); }
+.doc { overflow: auto; padding: 18px 26px 64px; }
+.doc > * { max-width: 76ch; }
+/* prose: what markdown() writes, in the open file and in Quinn's answers */
+.doc, .quinn .body { font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.doc > :first-child, .quinn .body > :first-child { margin-block-start: 0; }
+.quinn .body > :last-child { margin-block-end: 0; }
+:where(.doc, .quinn .body) :is(p, ul, ol, pre, table, blockquote) { margin-block: 8px; }
+:where(.doc, .quinn .body) :is(ul, ol) { padding-inline-start: 22px; }
+:where(.doc, .quinn .body) li, :where(.doc, .quinn .body) li > :is(ul, ol) { margin-block: 3px; }
+:where(.doc, .quinn .body) :is(strong, a, h1, h2, h3, th, blockquote) { color: var(--ink); }
+:where(.doc, .quinn .body) :is(strong, th) { font-weight: 600; }
+:where(.doc, .quinn .body) blockquote { margin-inline: 0; padding: 2px 0 2px 12px; border-inline-start: 2px solid var(--rule-2); }
+:where(.doc, .quinn .body) hr { margin-block: 18px; border: 0; border-top: var(--hair); }
+:where(.doc, .quinn .body) pre { max-width: none; overflow: auto; padding: 10px 12px; background: var(--well); border: var(--hair); border-radius: 3px; font: 12px/1.5 var(--mono); color: var(--ink-2); }
+:where(.doc, .quinn .body) pre code { padding: 0; border: 0; background: none; font: inherit; overflow-wrap: normal; }
+:where(.doc, .quinn .body) table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 12.5px; }
+:where(.doc, .quinn .body) :is(td, th) { padding: 4px 9px; border: var(--hair); text-align: start; vertical-align: top; }
+:where(.doc, .quinn .body) th { background: var(--plate-2); }
+.doc h1, .doc h2, .doc h3 { margin: 22px 0 6px; line-height: 1.3; }
+.doc h1 { font-size: 18px; } .doc h3 { font-size: 13.5px; }
+.doc h2 { margin-top: 26px; padding-bottom: 5px; font: 600 11px var(--mono); letter-spacing: .1em; }
+.quinn .body :is(h1, h2, h3) { margin: 12px 0 4px; font-size: 13px; }
+.quinn .body { overflow-wrap: anywhere; }
+.doc .stamp { display: inline-block; margin: 0 0 4px; padding: 5px 10px; border: 1.5px solid currentColor; border-radius: 2px; font: 600 12px var(--mono); letter-spacing: .1em; }
+.doc .stamp.good { color: var(--pass); } .doc .stamp.bad { color: var(--changes); } .doc .stamp.ask { color: var(--signal); } .doc .stamp.hold { color: var(--ink-2); }
+.doc .head { margin: 0 0 4px; font: 11px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+.doc .head b { font-weight: 500; color: var(--ink-2); }
+.doc .glance { max-width: 76ch; padding: 12px 0 14px; }
+.doc .glance:first-child { padding-top: 0; }
+.doc .glance > button { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 24px; font: 600 11px var(--mono); letter-spacing: .1em; color: var(--ink); }
+.doc .glance > button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.doc .glance > button small { font: 400 11px var(--mono); letter-spacing: 0; text-transform: none; color: var(--faint); }
+.doc .glance > button .PASS { color: var(--pass); } .doc .glance > button .CHANGES { color: var(--changes); } .doc .glance > button .ASK { color: var(--signal); }
+.doc .glance > :last-child { margin-bottom: 0; }
+.doc .none { color: var(--faint); }
+
+/* ── Talk: thinking an idea through with Quinn, the producer, before it is asked for ─────────────────────────── */
+.talk > header .label { flex: none; }
+.talk > header input { flex: 1 1 200px; min-width: 0; min-height: 30px; padding: 0 9px; background: var(--well); color: var(--ink); border: var(--edge); border-radius: 3px; font: 600 14px var(--sans); }
+.talk > header .tabs { display: none; flex-basis: calc(100% + 32px); gap: 0; border-top: var(--hair); margin: 4px -14px -10px -18px; padding: 0 8px; }
+.talk > header .tabs button { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; font: 12px var(--mono); color: var(--ink-2); }
+.talk > header .tabs button[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--ink); }
+.talkbody { display: grid; grid-template-columns: 230px minmax(0, 1fr) 290px; min-height: 0; }
+.talks { border-right: var(--hair); overflow: auto; padding: 0 0 24px; }
+.talks .new { display: flex; padding: 10px 12px; }
+.talks .new .btn { width: 100%; justify-content: center; }
+.tk { display: block; width: 100%; padding: 9px 12px 10px 14px; }
+.tk:hover { background: var(--plate-2); }
+.tk.on { background: var(--plate-2); box-shadow: inset 2px 0 0 var(--ink); }
+.tk b { display: block; font-size: 12.5px; font-weight: 600; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+.tk span { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.35; color: var(--ink-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tk small { gap: 6px; margin-top: 4px; font: 10.5px var(--mono); color: var(--faint); }
+.tk.shut b, .tk.shut span { color: var(--faint); }
+.tk .dot, .thinking .dot { flex: none; background: var(--live); animation: tick 1.6s ease-in-out infinite; }
+.talks .none { padding: 12px 14px; }
+.convo { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; min-width: 0; }
+.msgs { overflow: auto; padding: 16px 22px 12px; }
+.msgs .intro { max-width: 60ch; color: var(--ink-2); }
+.msgs .intro p { margin: 0 0 8px; }
+.msgs .intro b { color: var(--ink); font-weight: 600; }
+.msg { max-width: 76ch; margin: 0 0 16px; }
+.msg > .label { display: block; margin-bottom: 3px; }
+.msg.you > .label { color: var(--ink-2); }
+.msg.you .body { padding: 8px 11px; background: var(--plate-2); border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.msg.ask { font: 11.5px var(--mono); color: var(--faint); }
+.thinking { gap: 8px; margin: 2px 0 14px; font: 12px var(--mono); color: var(--ink); }
+.thinking time { color: var(--faint); }
+.compose { padding: 10px 22px 14px; border-top: var(--hair); background: var(--plate); }
+.compose textarea { margin: 0; min-height: 64px; max-height: 40vh; }
+.compose .row .end { margin-left: auto; }
+.compose .hint2 { font-size: 11.5px; color: var(--faint); }
+.offer { max-width: 76ch; margin: 0 0 16px; padding: 10px 12px 12px; background: var(--signal-bg); box-shadow: inset 3px 0 0 var(--signal); border-radius: 2px; }
+.offer > .label { color: var(--signal); }
+.offer p { margin: 4px 0 8px; color: var(--ink); }
+.offer .line { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 9px; padding: 9px 0; border-top: 1px solid rgba(240, 167, 59, .22); }
+.offer .line input[type="checkbox"] { width: 15px; height: 15px; margin: 8px 0 0; accent-color: var(--signal); }
+.offer .line textarea { margin: 0; }
+.offer .ctx { grid-column: 2; }
+.offer .ctx b { font: 500 10px var(--mono); }
+.offer .ctx ul { margin: 2px 0 4px; padding-left: 18px; }
+.tnotes { border-left: var(--hair); overflow: auto; padding: 12px 16px 28px; background: var(--ground); }
+.tnotes .tstate { margin: 4px 0 12px; color: var(--ink); font-size: 12.5px; }
+.tnotes h3 { margin: 14px 0 4px; font: 600 10.5px var(--mono); letter-spacing: .1em; color: var(--ink); }
+.tnotes h3 i { font-style: normal; font-weight: 400; color: var(--faint); margin-left: 4px; }
+.tnotes ul { margin: 0; padding-left: 17px; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+.tnotes li { margin: 0 0 5px; overflow-wrap: anywhere; }
+.tnotes .empty { margin: 0; }
+.tnotes .where { margin-top: 18px; font: 10.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+.item .from { font: 10.5px var(--mono); color: var(--faint); text-decoration: underline; text-underline-offset: 2px; min-height: 24px; }
+.item .from:hover { color: var(--ink); }
+#talk-btn .dot { display: inline-block; margin-right: 7px; background: var(--live); animation: tick 1.6s ease-in-out infinite; }
+@media (max-width: 999px) {
+  .talkbody { grid-template-columns: 210px minmax(0, 1fr); }
+  .talk > header .tabs { display: flex; }
+  .talk > header .tabs [data-pane="list"] { display: none; }
+  .talk:not([data-pane="notes"]) .tnotes, .talk[data-pane="notes"] .convo { display: none; }
+  .talk[data-pane="notes"] .tnotes { border-left: 0; }
+}
+@media (max-width: 699px) {
+  .talkbody { grid-template-columns: minmax(0, 1fr); }
+  .talk > header { padding: 8px 10px 8px 14px; }
+  .talk > header .tabs { margin: 4px -10px -8px -14px; flex-basis: calc(100% + 24px); }
+  .talk > header .tabs [data-pane="list"] { display: inline-flex; }
+  .talk[data-pane="list"] .convo, .talk:not([data-pane="list"]) .talks { display: none; }
+  .talk[data-pane="list"] .talks { border-right: 0; }
+  .msgs { padding: 14px 14px 10px; } .compose { padding: 8px 12px 12px; }
+  .talk > header > .label, .compose .hint2.end { display: none; }
+  .talk > header h2 { flex-basis: 150px; }
+  .talk .shut, .talk > header .tabs button { min-height: 44px; }
+}
+
+/* ── Lessons: what each station has learnt from what went wrong (factory.py `relearn`, serve.py api/lessons) ─────────── */
+.lbody { overflow: auto; padding: 14px 22px 56px; }
+.lbody > *      { max-width: 86ch; }
+.lbody > p { margin: 0 0 10px; color: var(--ink-2); }
+.lbody h3 { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 0; padding-bottom: 6px; font: 600 11px var(--mono); letter-spacing: .1em; color: var(--ink); }
+.lbody h3 small { font: 400 11px var(--mono); letter-spacing: 0; text-transform: none; color: var(--faint); }
+.lbody .none { margin: 8px 0 0; font-size: 12.5px; color: var(--faint); }
+.lesson { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 0 10px 12px; box-shadow: inset 2px 0 0 var(--k, var(--rule-2)); }
+.lesson.k-work { --k: var(--live); } .lesson.k-you { --k: var(--signal); } .lesson.k-keep { --k: var(--ink-2); }
+.lesson .what { color: var(--ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.lesson .meta { grid-column: 1; font: 11px/1.55 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+.lesson .meta b { font-weight: 500; color: var(--ink-2); }
+.lesson .state { grid-row: 1; grid-column: 2; align-self: start; font: 500 10.5px/1.8 var(--mono); letter-spacing: .06em; color: var(--ink-2); white-space: nowrap; }
+.lesson.k-work .state { color: var(--live); } .lesson.k-you .state { color: var(--signal); } .lesson.k-quiet .state { color: var(--faint); }
+.lesson .acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.lesson .acts .btn.quiet { min-height: 24px; font-size: 11.5px; color: var(--faint); }
+.lesson .acts .btn.quiet:hover { color: var(--ink); }
+.lesson .why { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12px; color: var(--signal); }
+.lesson.k-quiet .what { color: var(--ink-2); }
+.yours.lnh { margin: 4px 0 6px; }
+.lbody details { margin-top: 4px; }
+.lbody > details { margin-top: 22px; }
+.lbody summary { cursor: pointer; min-height: 30px; font: 600 11px/30px var(--mono); letter-spacing: .1em; color: var(--ink-2); }
+.lbody summary:hover { color: var(--ink); }
+.hintrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 0; font-size: 12.5px; color: var(--ink-2); }
+.hintrow > span:first-child { font: 11px/1.6 var(--mono); color: var(--faint); }
+.hintrow b { font-weight: 600; color: var(--ink); }
+.hintrow .ok { font: 11px/1.6 var(--mono); color: var(--pass); white-space: nowrap; }
+.hintrow .no { font: 11px/1.6 var(--mono); color: var(--faint); white-space: nowrap; }
+#lessons-btn b { margin-left: 5px; font-weight: 600; color: var(--signal); }
+.report label { display: block; margin: 10px 0 0; color: var(--ink-2); }
+.report select { display: block; width: 100%; max-width: 420px; min-height: 32px; margin-top: 4px; padding: 0 8px; background: var(--well); color: var(--ink); border: var(--edge); border-radius: 3px; font: 13px var(--sans); }
+@media (max-width: 699px) {
+  .lbody { padding: 12px 14px 48px; }
+  .learnt > header { padding: 8px 10px 8px 14px; }
+  .learnt > header > .label { display: none; }
+  .learnt .shut, .lesson .acts .btn.quiet, .lbody summary { min-height: 44px; }
+  .lbody summary { line-height: 44px; }
+  .hintrow { grid-template-columns: minmax(0, 1fr) auto; } .hintrow > span:first-child { grid-column: 1 / -1; }
+  .report select { min-height: 44px; }
+}
+
+@media (max-width: 1079px) { .board { grid-template-columns: repeat(3, minmax(0, 1fr)); } .lane > header { position: static; } .lane.todo, .hint { grid-column: 1 / -1; } .lane[data-stage="needs-human"] { grid-column: span 2; } }
+@media (max-width: 639px) {
+  .board { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .lane[data-stage="needs-human"] { grid-column: auto; }      /* one column: a lane two wide would make a second */
+  .job, .more { min-height: 44px; }
+  .chev { top: 0; right: 0; width: 44px; height: 44px; }
+  .fold .job .id { padding-right: 34px; }
+  .reader .body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .files { display: flex; align-items: center; border-right: 0; border-bottom: var(--hair); padding: 0 8px; overflow-x: auto; }
+  .files .label { padding: 0 6px 0 12px; white-space: nowrap; }
+  .files button { width: auto; min-height: 44px; padding: 0 10px; white-space: nowrap; }
+  .files button.on { box-shadow: inset 0 -2px 0 var(--ink); }
+  .doc { padding: 16px 16px 48px; }
+  .reader .close { min-height: 44px; padding: 0 14px; }
+  .yours .cmd { min-height: 44px; margin-bottom: 6px; }
+  .btn, .item .foot .btn.quiet { min-height: 44px; }
+  .item .pick { padding: 14px 8px 15px 0; margin: -12px 0; }
+  .top h1 b, .top h1 span, .tools .or { display: none; }
+  :root { --bar: 74px; }      /* a phone: the bar is two rows, its buttons over what is going on */
+  .top { display: grid; grid-template: "tools tools tools toggle" 36px "name use state state" 26px / auto auto minmax(0, 1fr) auto; align-content: center; gap: 0 10px; padding: 0 10px; }
+  .top .tools { grid-area: tools; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .top #floor-toggle { grid-area: toggle; }
+  .top h1 { grid-area: name; align-self: center; }
+  .top .state { grid-area: state; margin-left: 0; justify-content: flex-end; }
+  .top .use { grid-area: use; margin-left: 0; position: static; } .top .usepop { position: fixed; top: var(--bar); left: 10px; right: 10px; width: auto; } .top .use > button { height: 24px; padding: 0 4px; } .top .use .m + .m { display: none; }
+  .floor { height: clamp(170px, 30vh, 280px); } .floor .cap { right: 104px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top .btn { min-height: 32px; }
+}
+@media (pointer: coarse) { .files button, .reader .close, .yours .cmd, .more, .doc .glance > button, .btn, .item .foot .btn.quiet { min-height: 44px; } .item .pick { padding: 14px 8px 15px 0; margin: -12px 0; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1 id="name">Factory</h1>
+  <div class="tools" id="tools"></div>
+  <button class="btn quiet" id="floor-toggle" aria-pressed="true">Hide the floor</button>
+  <div class="use" id="usage"></div>
+  <div class="state" role="status"><i class="led" id="led"></i><span id="state">connecting</span></div>
+</div>
+<div class="panel" id="panel" hidden></div>
+<div class="limitbar" id="limitbar" role="status" hidden></div>
+<div class="lanes">
+<main class="board" aria-label="Requests waiting, and jobs by stage">
+  <section class="lane todo" id="todo" aria-label="To do">
+    <header><span class="name"><i>00</i>To do</span><span class="n" id="todo-n"></span><span class="who">requests waiting to be run</span></header>
+    <div class="add" id="todo-add" hidden>
+      <textarea id="add" rows="2" placeholder="A request, in your own words" aria-label="A new request"></textarea>
+      <div class="row"><button class="btn" data-todo="add">Add to the list</button><button class="btn quiet" data-todo="now">Start it now</button><button class="btn quiet end" data-todo="talk" title="Not sure yet? Think it through with Quinn, the producer, first">Talk it through</button></div>
+    </div>
+    <div id="todo-list"></div>
+  </section>
+  <div id="board"></div>
+</main>
+</div>
+<section class="floor" id="floor" aria-label="The floor"><canvas aria-hidden="true"></canvas><div class="tags" aria-hidden="true"></div><div class="cap" aria-hidden="true"></div><button class="btn quiet" id="floor-full" aria-pressed="false">Full screen</button></section>
+<aside class="reader" id="reader" role="dialog" aria-label="A job's files" aria-hidden="true">
+  <header><div class="head" id="head"></div><div id="act"></div></header>
+  <div class="body">
+    <nav class="files" id="files" aria-label="Files"></nav>
+    <article class="doc" id="doc"></article>
+  </div>
+</aside>
+<aside class="talk" id="talk" role="dialog" aria-label="Talk it through" aria-hidden="true" data-pane="convo">
+  <header id="talkhead"></header>
+  <div class="talkbody">
+    <nav class="talks" id="talks" aria-label="Talks"></nav>
+    <section class="convo" aria-label="The conversation">
+      <div class="msgs" id="msgs" aria-live="polite"></div>
+      <div class="compose" id="compose">
+        <textarea id="say" rows="3" placeholder="An idea, a thought, a question: in your own words" aria-label="What you say to Quinn"></textarea>
+        <div id="sayrow"></div>
+      </div>
+    </section>
+    <aside class="tnotes" id="tnotes" aria-label="What this talk has settled"></aside>
+  </div>
+</aside>
+<aside class="learnt" id="learnt" role="dialog" aria-label="Lessons" aria-hidden="true">
+  <header><span class="label">Lessons</span><h2>What the factory has learnt<small>from what was sent back, what was missed and what you reported</small></h2><button class="shut" data-learnt="shut" title="Close (Esc)">Close</button></header>
+  <div class="lbody" id="lbody"></div>
+</aside>
+
+<script>
+// The loop's stages, in the order a job crosses them: five stations, a siding off the first (a job that builds on
+// another waits there until that one is merged), and the two places a job ends.
+const STAGES = [
+  { key: 'intake',      no: '01', name: 'Intake',    who: 'reads the request' },
+  { key: 'on-hold',     no: '',   name: 'On hold',   who: 'waits for a job' },
+  { key: 'spec',        no: '02', name: 'Spec',      who: 'spec-writer' },
+  { key: 'build',       no: '03', name: 'Build',     who: 'builder' },
+  { key: 'review',      no: '04', name: 'Review',    who: '' },                       // the checks, then the reviewers the board names
+  { key: 'approve',     no: '05', name: 'Approve',   who: 'approver · then the merge queue' },
+  { key: 'needs-human', no: '',   name: 'Needs you', who: 'open one to answer it' },
+  { key: 'merged',      no: '',   name: 'Merged',    who: '' },                       // the branch, as the server names it
+];
+// what a job's state is, for the colour on its card's edge and its lane's top. A lookup without a prototype: the
+// keys come out of board.json
+const table = (o) => Object.assign(Object.create(null), o);
+const KIND = table({ intake: 'work', spec: 'work', build: 'work', gate: 'work', review: 'work', approve: 'work', merge: 'work', 'on-hold': 'hold', 'needs-info': 'you', 'needs-human': 'you', merged: 'done' });
+const IN_THE_LOOP = new Set(Object.keys(KIND).filter((stage) => KIND[stage] === 'work'));
+const NEEDS_YOU = new Set(Object.keys(KIND).filter((stage) => KIND[stage] === 'you'));
+const LANE = table({ gate: 'review', merge: 'approve', 'needs-info': 'needs-human' });   // stages without a lane of their own
+const STATION = table({ intake: 'intake', spec: 'spec-writer', build: 'builder', approve: 'approver' });
+const STAGE_NAME = table({ gate: 'Checks', merge: 'Merge queue', 'needs-info': 'Has questions' });
+const GLANCE = '@glance';                                // the first "file" of every job: each file's summary
+const LIVE = '@now';                                     // the second: who is at work on it right now, and what it last did
+const FLOW = ['#38c6d9', '#e05cc2', '#8f7bf5', '#5aa9ff', '#ff8fc7', '#f2f2ee'];        // a job's own colour, the one its folder and crew have on the floor (floor.js FLOW, flowOf)
+const hueOf = (id) => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return FLOW[(parseInt(String(id).slice(0, 3), 10) || h) % FLOW.length]; };
+const SIZES = ['small', 'standard', 'hard'];
+const MERGED_SHOWN = 8, ROUNDS_SHOWN = 3;
+const SHORT = table({ security: 'sec', checks: 'chk' });        // a stamp has room for about four letters
+const short = (reviewer) => SHORT[reviewer] || String(reviewer).slice(0, 4);
+
+/* the makings: an element by its id, a listener on one, the thing a click landed in */
+const $ = document.getElementById.bind(document);
+const on = (id, type, act, early) => $(id).addEventListener(type, act, early);
+const within = (event, selector) => event.target.closest(selector);
+
+/* >>> escaping: text on its way into a tag or an attribute. Each character that could end either becomes its number */
+const UNSAFE = /[<>&"'`]/g, numbered = (character) => `&#${character.codePointAt(0)};`;
+function esc(value) { return value === null || value === undefined ? '' : String(value).replace(UNSAFE, numbered); }
+// where a link may go: http, https or a place on this server. A scheme of any other kind, another host written without
+// one, or a character a browser would skip over on its way to a scheme: no link
+function safeHref(address) {
+  const to = String(address ?? '');
+  if (!to || /[\u0000-\u0020\u007f-\u00a0\\]/.test(to)) return null;
+  if (/^https?:[/]{2}[^/]/i.test(to)) return to;
+  return to.startsWith('//') || to.split(/[/?#]/, 1)[0].includes(':') ? null : to;
+}
+/* <<< escaping */
+
+let board = { jobs: [] }, boardText = null, reached = false, machine = null;
+let open = null, file = null, files = [], shownDoc = null, allMerged = false;
+// what this factory is called and where it merges, as the server last said: kept when it stops answering
+const us = { name: '', base: 'main', app: 'the app', rebuilds: null };
+const orElse = (said, plain) => (typeof said === 'string' && said.trim() ? said.trim() : plain);
+const upper = (words) => words.charAt(0).toUpperCase() + words.slice(1);
+function learnNames() {
+  if (!api) return;
+  us.name = orElse(api.name, ''); us.base = orElse(api.base, 'main'); us.app = orElse(api.rebuild_name, 'the app');
+  us.rebuilds = !!(api.can_rebuild ?? api.rebuild);
+}
+const behind = () => !!board.rebuild && us.rebuilds !== false;       // what is built is older than the branch, and there is a way to build it again
+// what serve.py adds: null when the page is served by something that only serves files
+let floor = null;
+let wasAway = !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);      // another device: what it says when the board's computer can't be reached
+let lastOut = null;
+let api = null, drafts = {}, sure = null, said = {}, suggest = {}, sending = false, panel = null, picked = new Set(), editing = null, later = {};
+
+const jobs = () => (Array.isArray(board.jobs) ? board.jobs.filter((j) => j && j.id) : []);
+// a job a person put on hold keeps its stage, and sits in the On hold lane until they say Go on
+const laneOf = (j) => (j.paused ? 'on-hold' : LANE[j.stage] || j.stage);
+const kindOf = (j) => (j.paused ? KIND['on-hold'] : KIND[j.stage]) || '';
+const job = (wanted) => jobs().find(({ id }) => id === wanted);
+// a part of the page is written again only when what it says has changed, so a click, a selection or typing survives
+const painted = new Map();
+function draw(id, html) {
+  if (painted.get(id) === html) return false;
+  painted.set(id, html); $(id).innerHTML = html;
+  return true;
+}
+
+// a length of time in one rounded unit; under a minute and a half there is nothing worth counting
+const UNITS = [[86400, 'd'], [3600, 'h'], [60, 'min']];
+function span(seconds) {
+  if (!Number.isFinite(seconds)) return '';
+  if (seconds < 90) return 'now';
+  const [size, unit] = UNITS.find(([least]) => seconds >= least);
+  return `${Math.round(seconds / size)} ${unit}`;
+}
+const age = (iso) => span((Date.now() - Date.parse(iso)) / 1000);
+const since = (iso) => { const a = age(iso); return a === 'now' ? 'just now' : `${a} ago`; };
+// about when a job will be merged: the server's guess (factory.py `eta`), from how long each step it has left took
+// on the jobs before, worked out again as things change
+const etaOf = (j) => (api && api.eta && api.eta[j.id]) || null;
+const when = (iso) => { const d = new Date(iso), today = d.toDateString() === new Date().toDateString(); return (today ? '' : d.toLocaleDateString([], { weekday: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+const mins = (m) => (m < 1.5 ? 'a minute' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}`);
+const oneIn = (p) => (p >= 0.45 ? 'about half' : p >= 0.28 ? 'about 1 in 3' : p >= 0.18 ? 'about 1 in 4' : 'a few');
+const waitsOn = (e) => (e.after || []).map((id) => String(id).split('-')[0]).join(' and ');
+function etaShort(e) {
+  if (!e) return '';
+  if (e.waits === 'you') return `When you have answered: about <b>${esc(mins(e.minutes))}</b> more`;
+  if (!e.likely) return e.waits === 'hold' ? 'No time yet: what it waits for has none' : '';
+  const first = e.first && e.first.done_at && Math.abs(Date.parse(e.first.done_at) - Date.parse(e.likely)) > 10 * 60000 ? `<small>first said ${esc(when(e.first.done_at))}</small>` : '';
+  return `Done about <b>${esc(when(e.likely))}</b>${e.after ? ` · after ${esc(waitsOn(e))}` : ''}${e.longer ? `<small>${esc(when(e.longer))} if a round sends it back</small>` : ''}${first}`;
+}
+const etaSteps = (e) => (e.left || []).filter(([, m]) => m >= 0.5).map(([k, m]) => `${k}: ${mins(m)}`);
+function etaTitle(e) {
+  if (!e) return '';
+  return [`A guess from the steps it has left and how long jobs like it took${e.points ? ` (${e.points} points)` : ''}, worked out again as things change.`, ...etaSteps(e), ...(e.why || [])].join('\n');
+}
+function etaRow(e) {
+  if (!e) return '';
+  const steps = etaSteps(e), why = (e.why || []).map((w) => `<small>${esc(w)}</small>`).join('');
+  const back = e.longer_minutes ? `<small>If a round sends it back (${esc(oneIn(e.chance || 0))} of rounds have), about ${esc(mins(e.longer_minutes))} more${e.longer ? `: ${esc(when(e.longer))}` : ''}.</small>` : '';
+  const head = e.waits === 'you' ? `About ${esc(mins(e.minutes))} after you answer.`
+    : e.likely ? `<b>${esc(when(e.likely))}</b>, in about ${esc(mins((Date.parse(e.likely) - Date.now()) / 60000))}${e.after ? `, once ${esc(waitsOn(e))} has merged` : ''}.`
+    : 'No time yet.';
+  const lv = e.level || {}, like = lv.jobs ? `jobs like it (${esc(e.points)} points${lv.level && String(lv.level).includes(':') ? `, ${esc(e.area)}` : ''}) took about ${mins(lv.work)} of work, ${mins(lv.low)} to ${mins(lv.high)} for most, from ${esc(lv.jobs)} job${lv.jobs === 1 ? '' : 's'}`
+    : `${esc(e.points)} points: ${esc(lv.from || 'a first guess')}, about ${mins(lv.work || 0)} of work`;
+  const first = e.first ? `<small>First said: ${esc(when(e.first.done_at))} (${esc(mins(e.first.work))} of work), when intake had read it.</small>` : '';
+  return `${head}${steps.length ? `<span class="left">${steps.map(esc).join(' · ')}</span>` : ''}${back}${why}<small>Experience: ${like}${e.so_far ? `; it has had ${esc(mins(e.so_far))} so far` : ''}.</small>${first}<small>Worked out again as things change, from the steps it has left and from how long jobs like it took.</small>`;
+}
+// how long a job has been (or was) on the line, and what its agents cost: a guess from Claude Code's own records
+function spent(j) {
+  const s = ((j.ended ? Date.parse(j.ended) : Date.now()) - Date.parse(j.started)) / 1000;
+  return [isFinite(s) && s >= 90 ? `${j.ended ? 'took' : 'on the line'} ${span(s)}` : '', j.cost_usd ? `about $${Number(j.cost_usd).toFixed(2)}` : ''].filter(Boolean).join(' · ');
+}
+// every round of a job that has something to show, oldest first: [{ n, gate, verdicts, live }]
+function rounds(j) {
+  return (j.rounds || []).map((r, i) => ({ n: i + 1, gate: r.gate, verdicts: r.reviews || {}, last: i + 1 === j.round }))
+    .map((r) => ({ ...r, live: r.last && (j.stage === 'review' || j.stage === 'gate') }))
+    .filter((r) => r.gate || Object.keys(r.verdicts).length || r.live);
+}
+// one strip a round: its number, the checks, then a cell for each reviewer the board names for it (none, one or many)
+function strip(r, j) {
+  const names = Object.keys(r.verdicts), checks = ['PASS', 'FAIL'].includes(r.gate) ? r.gate : 'pending';
+  const widths = ['checks', ...names].map((name) => `minmax(0, ${short(name).length + 2}fr)`).join(' ');
+  const many = ['checks', ...names].reduce((n, name) => n + short(name).length, 0) > 14;      // too many for one row of a narrow lane: they go on under it
+  const cell = (cls, title, name) => `<span class="stamp-cell ${cls}" title="${esc(title)}">${esc(short(name))}</span>`;
+  const reviews = names.map((name) => {
+    const said = r.verdicts[name], by = r.last && (j.agents || {})[`review-${name}`];
+    return cell(['PASS', 'CHANGES'].includes(said) ? said : 'pending', `${name}: ${said}${by ? ` · ${by}` : ''}`, name);
+  });
+  return `<div class="round${r.live ? ' live' : ''}${many ? ' many' : ''}"${many ? '' : ` style="grid-template-columns: 20px ${widths}"`}><span class="no" title="Round ${r.n}">${r.n}</span>${
+    cell(`gate ${checks}`, `the checks: ${checks === 'pending' ? 'running' : checks}`, 'checks')}${reviews.join('')}</div>`;
+}
+// the usage limit (serve.py `stopped`, `capped`): a job it stopped, until when; it goes on by itself as soon as the
+// limit ends, and *Check and continue* starts again whatever is stuck (serve.py `stuck`, `check_and_continue`)
+const clockAt = (iso) => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { weekday: 'short' })} ${t}`; };
+function limitWords(iso) {
+  if (!iso) return 'stopped at the usage limit · Check and continue once it has reset';
+  return new Date(iso) > Date.now() ? `stopped at the usage limit · goes on by itself at ${clockAt(iso)}` : 'the usage limit has ended · going on now';
+}
+function drawLimit() {
+  const st = (api && api.stopped) || {}, ids = Object.keys(st), off = sending ? ' disabled' : '';
+  const times = ids.map((i) => st[i]).filter(Boolean).map((t) => Date.parse(t)), until = times.length ? Math.max(...times) : 0;
+  const over = ids.length && times.length === ids.length && until <= Date.now(), you = ids.length && times.length < ids.length;
+  const n = ids.length === 1 ? `Job ${esc(ids[0].slice(0, 3))} is` : `${ids.length} jobs are`;
+  const what = !ids.length ? '' : over ? `<b>The usage limit has ended.</b> ${n} going on now.`
+    : `<b>Usage limit reached.</b> ${n} paused${until ? ` until ${esc(clockAt(new Date(until)))}` : ''}.${until ? ` ${ids.length === 1 ? 'It goes on by itself' : 'They go on by themselves'} as soon as it ends.` : ''}`;
+  const html = !ids.length ? '' : `<span class="what">${what}</span>
+    <button class="btn${you ? ' go' : ''}" data-continue title="Starts again whatever is stuck; leaves alone what is working or still waiting for the limit"${off}>Check and continue</button>${told('@limit')}`;
+  draw('limitbar', html);
+  $('limitbar').hidden = !html;
+  $('limitbar').classList.toggle('you', !!you);
+}
+// what's happening to a job right now, and on which model (as the board's `agents` has it: "opus high")
+function doing(j) {
+  if (j.paused) return '';
+  const on = (j.agents || {})[STATION[j.stage]], by = on ? ` · ${on}` : '';
+  if (api && api.stopped && j.id in api.stopped) return limitWords(api.stopped[j.id]);
+  if (j.stage === 'intake') return `intake is reading the request${by}`;
+  if (j.stage === 'spec') return `spec-writer is writing${by}`;
+  if (j.stage === 'build') {
+    const before = (j.rounds || [])[j.round - 2], first = j.round - (j.base || 0) <= 1;
+    return (first ? (j.base ? 'builder is working from your note' : 'builder is building')
+      : before && before.gate === 'FAIL' ? `builder is fixing round ${j.round - 1}'s checks` : `builder is answering round ${j.round - 1}`) + by;
+  }
+  if (j.stage === 'gate') return 'the checks are running';
+  if (j.stage === 'approve') return `approver is deciding${by}`;
+  if (j.stage === 'review') {
+    const v = Object.values(((j.rounds || [])[j.round - 1] || {}).reviews || {});
+    return v.length ? `${v.filter((x) => x !== 'pending').length} of ${v.length} reviews in` : 'the checks have passed';
+  }
+  if (j.stage === 'merge') {
+    const turn = (board.turn || {}).job;
+    if (turn !== j.id) return turn ? `approved · merges after ${/^\d/.test(turn) ? String(turn).slice(0, 3) : turn === 'rebuild' ? 'the rebuild' : 'a change made by hand'}` : 'approved · next to merge';
+    return j.reviewed ? `${us.base} has moved: its builder is bringing it up to date` : 'its turn: the whole suite, then the merge';
+  }
+  return '';
+}
+// what kind of job it is, as intake judged it: how big (one to three squares), where it could go wrong (the review
+// that is done with more care), and what it touches: `ui` is what a person sees (more reviewers may read it then)
+function cats(j) {
+  if (!j.size) return '';
+  const n = SIZES.indexOf(j.size) + 1, risk = j.risk || [], out = [];
+  out.push(`<span class="cat" title="How big intake judged it${j.points ? `: ${j.points} points of complexity${j.area ? `, in ${j.area}` : ''}` : ''}">${[1, 2, 3].map((k) => `<i${k > n ? ' class="off"' : ''}></i>`).join('')}${esc(j.size)}${j.points ? ` · ${esc(j.points)} pts` : ''}</span>`);
+  out.push(risk.length ? `<span class="cat risk" title="Where it could go wrong: this review is done with more care"><i></i>risk · ${esc(risk.join(', '))}</span>`
+    : '<span class="cat none" title="Intake named nothing that could go badly wrong"><i class="off"></i>no risk named</span>');
+  for (const s of j.surfaces || []) out.push(s === 'ui' ? '<span class="cat ui" title="It changes what a person sees"><i></i>screens</span>' : `<span class="cat"><i></i>${esc(s)}</span>`);
+  if ((j.short || []).length) out.push(`<span class="cat short" title="${esc(j.short.join(', '))}: on a weaker model than it needs, so a person decides at the end"><i></i>weaker model</span>`);
+  return `<div class="cats">${out.join('')}</div>`;
+}
+function card(j, shut = false) {
+  const [, no, slug] = String(j.id).match(/^(\d+)-?(.*)$/) || [, '', j.id];
+  const waiting = NEEDS_YOU.has(j.stage), busy = doing(j), rs = rounds(j), before = Math.max(0, rs.length - ROUNDS_SHOWN), cost = spent(j), kind = kindOf(j);
+  const head = `<div class="id"><i class="sw"></i><span><b>${esc(no)}</b> ${esc(slug)}</span><time>${esc(age(j.updated))}</time></div>
+    <div class="title">${esc(j.title || j.id)}</div>`;
+  if (shut) return `<button class="job k-${kind}${open === j.id ? ' open' : ''}" data-id="${esc(j.id)}" style="--job: ${hueOf(j.id)}">${head}</button>`;
+  return `<button class="job k-${kind}${waiting ? ' waiting' : ''}${open === j.id ? ' open' : ''}" data-id="${esc(j.id)}" style="--job: ${hueOf(j.id)}">
+    ${head}
+    ${busy ? `<div class="line busy">${esc(busy)}</div>` : ''}
+    ${rs.length ? `<div class="rounds">${before ? `<div class="before">+ ${before} earlier round${before === 1 ? '' : 's'}</div>` : ''}${rs.slice(before).map((r) => strip(r, j)).join('')}</div>` : ''}
+    ${waiting ? `<div class="line"><span class="label">${j.stage === 'needs-info' ? 'A question for you' : 'Needs you'}</span>${esc(j.note || 'Open it to see why.')}</div>` : ''}
+    ${j.paused ? `<div class="line"><span class="label">On hold</span>${j.stage === 'on-hold' ? `You put it on hold while it waited for ${esc((j.after || []).join(' and ') || 'another job')}` : `You put it on hold, at ${esc(STAGES.find((x) => x.key === (LANE[j.stage] || j.stage))?.name || j.stage)}`}</div>`
+      : j.stage === 'on-hold' ? `<div class="line"><span class="label">On hold</span>${esc(j.note || 'Waits for another job to merge')}</div>` : ''}
+    ${j.stage === 'merged' && j.note ? `<div class="line">${esc(j.note)}</div>` : ''}
+    ${cats(j)}
+    ${etaOf(j) && etaShort(etaOf(j)) ? `<div class="eta" title="${esc(etaTitle(etaOf(j)))}">${etaShort(etaOf(j))}</div>` : ''}
+    ${cost ? `<div class="spent" title="The cost is a guess: what its agents used, at the prices in config.json">${esc(cost)}</div>` : ''}
+  </button>`;
+}
+// a merged job: only the latest shows its whole card, the rest their number and title; the chevron folds or unfolds
+// one (kept while the page is open), anywhere else on the card opens it as before
+const unfolded = {};
+function done(j, latest) {
+  const shut = !(j.id in unfolded ? unfolded[j.id] : latest), what = esc(j.title || j.id);
+  const acts = !shut && lessonsKnown() ? `<div class="cardacts"><button class="btn quiet" data-report-open data-job="${esc(j.id)}"${sending ? ' disabled' : ''}>Report a problem</button></div>` : '';
+  return (acts ? '<div class="acted">' : '') + `<div class="fold${shut ? ' shut' : ''}">${card(j, shut)}<button class="chev" data-fold="${esc(j.id)}" aria-expanded="${!shut}" aria-label="${shut ? 'Show the whole card' : 'Fold the card'}: ${what}" title="${shut ? 'Show the whole card' : 'Fold the card'}">`
+    + '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' + (acts ? `${acts}</div>` : '');
+}
+// Put on hold / Go on / Drop it on the card itself, for a job on the line short of its merge, one
+// that waits for another job, and one a person put on hold: the same decisions as the open job's, asked to be sure
+// the same way (`sure`), outside the card's own button so a click on them doesn't open the job
+const holdable = (j) => !!api && !j.paused && (j.stage === 'on-hold' || (IN_THE_LOOP.has(j.stage) && j.stage !== 'merge'));
+function cardActs(j) {
+  if (!api || !(j.paused || holdable(j))) return '';
+  const id = esc(j.id), off = sending ? ' disabled' : '', pause = sure === `hold:${j.id}`, gone = sure === `drop:${j.id}`;
+  const row = pause ? `<span class="or">${j.stage === 'on-hold' ? 'Keep it here even when its other job merges?' : 'Stop work on it and keep it where it is?'}</span><button class="btn" data-do="hold" data-job="${id}"${off}>Yes, hold it</button><button class="btn quiet" data-sure="" data-job="${id}"${off}>No</button>`
+    : gone ? `<span class="or">Give it up? Its branch is kept.</span><button class="btn" data-do="drop" data-job="${id}"${off}>Yes, drop it</button><button class="btn quiet" data-sure="" data-job="${id}"${off}>No</button>`
+    : `${j.paused ? `<button class="btn quiet" data-do="go" data-job="${id}"${off}>Go on</button>` : `<button class="btn quiet" data-sure="hold:${id}" data-job="${id}"${off}>Put on hold</button>`}<button class="btn quiet" data-sure="drop:${id}" data-job="${id}"${off}>Drop it</button>`;
+  const bad = said[j.id] && said[j.id].bad && open !== j.id ? `<p class="said bad" role="status">${esc(said[j.id].text)}</p>` : '';
+  return `<div class="cardacts k-${kindOf(j)}${pause || gone ? ' asking' : ''}">${row}${bad}</div>`;
+}
+const withActs = (j) => { const a = cardActs(j); return a ? `<div class="acted">${card(j)}${a}</div>` : card(j); };
+function drawBoard() {
+  const reviewers = [...new Set(jobs().flatMap((j) => j.reviewers || []))];
+  // a lane with nothing in it is a rail, and the room goes to the ones with jobs: their cards are wide enough to read
+  const holds = (key) => jobs().some((j) => laneOf(j) === key);
+  document.querySelector('.board').style.setProperty('--cols', [`minmax(190px, ${jobs().length ? '.9fr' : '1fr'})`, ...STAGES.map((s) => (!holds(s.key) ? '40px' : s.key === 'merged' ? 'minmax(170px, .85fr)' : 'minmax(180px, 1fr)')), ...(jobs().length ? [] : ['minmax(260px, 1fr)'])].join(' '));
+  draw('board', STAGES.map((s) => {
+    let list = jobs().filter((j) => laneOf(j) === s.key);
+    list.sort(s.key === 'merged' ? (a, b) => String(b.updated).localeCompare(String(a.updated)) : (a, b) => String(a.id).localeCompare(String(b.id)));
+    const total = list.length, hidden = s.key === 'merged' && !allMerged ? Math.max(0, total - MERGED_SHOWN) : 0;
+    if (hidden) list = list.slice(0, MERGED_SHOWN);
+    const who = s.key === 'review' ? ['the checks', ...(reviewers.length ? reviewers : ['the reviewers'])].join(' · ') : s.key === 'merged' ? `on ${us.base}` : s.who;
+    return `<section class="lane ${total ? 'has' : 'empty'}${s.key === 'needs-human' && total ? ' waiting' : ''}" data-stage="${s.key}" data-kind="${KIND[s.key] || ''}"${total ? '' : ` title="${esc(s.name)}: nothing here"`}>
+      <header><span class="name">${s.no ? `<i>${s.no}</i>` : ''}${s.name}</span><span class="n">${total || ''}</span><span class="who">${esc(who)}</span></header>
+      ${list.map((j, i) => (s.key === 'merged' ? done(j, i === 0) : withActs(j))).join('')}${hidden ? `<button class="more" data-more>+ ${hidden} earlier</button>` : ''}
+    </section>`;
+  }).join('') + (jobs().length ? '' : `<div class="hint"><p>Nothing on the line yet.</p>
+    <p>Write a request under <b>To do</b>, on the left: add it to the list for later, or start it now. In Claude Code, <code>/factory &lt;what you want, in your words&gt;</code> does the same, and <code>/factory next</code> takes from the list.</p></div>`));
+}
+function drawState() {
+  const running = jobs().filter((j) => IN_THE_LOOP.has(j.stage) && !j.paused).length, yours = jobs().filter((j) => NEEDS_YOU.has(j.stage)).length, held = jobs().filter((j) => j.stage === 'on-hold' || j.paused).length;
+  $('led').className = `led ${reached ? 'on' : 'off'}`;
+  draw('state', !reached ? (location.protocol === 'file:' ? 'open it through its server: python3 factory/serve.py'
+    : wasAway ? 'can’t reach the board’s computer: it may be asleep or elsewhere, or this Wi-Fi keeps devices apart' : 'can’t read board.json')
+    : [running ? `${running}${machine?.jobs ? ` of ${esc(machine.jobs)}` : ''} running` : 'idle',
+      held ? `${held} on hold` : '',
+      behind() ? esc(`${us.app} is behind ${us.base}`) : '',
+      yours ? `<b>${yours} need${yours === 1 ? 's' : ''} you</b>` : ''].filter(Boolean).join(' · '));
+  document.title = `${yours ? `(${yours}) ` : ''}${us.name ? `${us.name} · ` : ''}Factory`;
+  draw('name', us.name ? `<b>${esc(us.name)}</b> <span>/</span> Factory` : 'Factory');
+  $('name').title = us.name ? `${us.name} / Factory` : '';
+  drawTools(); drawTodo(); drawLimit();
+}
+
+/* ── a person's decision, made here ────────────────────────────────────────── */
+const runOf = (key) => ((api && api.runs) || []).find((r) => r.working && r.job === key);
+const told = (key) => (said[key] ? `<p class="said${said[key].bad ? ' bad' : ''}" role="status">${esc(said[key].text)}</p>` : '');
+const post = (path, body, headers) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+async function decide(body) {         // a person's decision, to the server: its answer, or what it said was wrong
+  const r = signIn(await post('api/do', body, { 'X-Factory': api.key }));
+  const out = await r.json().catch(() => ({}));
+  if (r.ok) return out;
+  lastOut = out;
+  throw new Error(out.error || `The board's server answered ${r.status}`);
+}
+async function send(what, id, text, more) {
+  lastOut = await decide({ do: what, job: id || '', text: text || '', ...(more || {}) });
+  return lastOut.said || 'Done.';
+}
+// the plan's usage, as Claude Code's status line last saw it (usage.py): a meter in the bar, all of it on hover
+const WINDOWS = { five_hour: ['Current session', 'session'], seven_day: ['Current week (all models)', 'week'], seven_day_opus: ['Current week (Opus)', 'Opus'], seven_day_sonnet: ['Current week (Sonnet)', 'Sonnet'] };
+const level = (p) => (p >= 90 ? ' full' : p >= 75 ? ' warn' : '');
+function usageNow(u) {          // a window whose time has come round again starts from nothing
+  return Object.entries((u && u.windows) || {}).map(([k, w]) => { const over = w.resets * 1000 <= Date.now(); return { k, name: (WINDOWS[k] || [k.replace(/_/g, ' ')])[0], short: (WINDOWS[k] || [, k])[1], used: over ? null : w.used, resets: w.resets * 1000, over }; })
+    .sort((a, b) => (Object.keys(WINDOWS).indexOf(a.k) + 1 || 9) - (Object.keys(WINDOWS).indexOf(b.k) + 1 || 9));
+}
+function resetsAt(t) {
+  const d = new Date(t), today = d.toDateString() === new Date().toDateString();
+  return (today ? '' : d.toLocaleDateString([], { weekday: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+let usageDrawn = '';
+function drawUsage() {
+  const u = api && api.usage, ws = usageNow(u), old = !u || Date.now() - u.at * 1000 > 30 * 60000;
+  const key = JSON.stringify([u, ws.map((w) => w.over), Math.floor(Date.now() / 60000)]);
+  if (key === usageDrawn) return;
+  usageDrawn = key;
+  const el = $('usage');
+  el.hidden = !api; el.classList.toggle('old', old);
+  const meter = (p, cls = '') => `<span class="meter${cls}"><i style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></span>`;
+  const pc = (w) => (w.used == null ? '—' : `${Math.round(w.used)}%`);      // a window that started again has no figure until Claude Code passes one
+  const chip = ws.length ? ws.filter((w) => w.k === 'five_hour' || w.k === 'seven_day').map((w) => `<span class="m${level(w.used || 0)}"${w.used == null ? ` title="Started again at ${esc(resetsAt(w.resets))}: no figure yet. /usage in a terminal has it."` : ''}>${esc(w.short)} ${meter(w.used || 0)}<b>${pc(w)}</b></span>`).join('')
+    : '<span class="m">usage <b>—</b></span>';
+  const rows = ws.map((w) => `<div class="w"><span>${esc(w.name)}</span><div class="bar">${meter(w.used || 0, level(w.used || 0))}<b>${w.used == null ? 'no figure yet' : `${pc(w)} used`}</b></div>
+      <small>${w.over ? `Started again at ${esc(resetsAt(w.resets))}. Claude Code hasn’t passed its new figure to the status line yet; /usage in a terminal has it.` : `Resets ${esc(resetsAt(w.resets))}`}</small></div>`).join('');
+  el.innerHTML = `<button type="button" aria-describedby="usepop" aria-label="Claude usage">${chip}</button>
+    <div class="usepop" id="usepop" role="tooltip">${rows || '<div class="w"><span>No figures yet</span></div>'}
+      <p class="src">${u ? `As Claude Code last saw them ${esc(since(new Date(u.at * 1000).toISOString()))}, from a session in a terminal.${old ? ' They are old: they come again with the next answer there.' : ''}`
+        : 'They show up once a Claude Code session in a terminal has had an answer: its status line passes them on. Sessions started by the board don’t have one.'}</p></div>`;
+}
+// the bar: the rebuild, where the project has one and its branch has gone on without it; and the board on other devices:
+// where it is and its code at the computer it runs on, how to turn sharing on, signing out on a device that signed in
+function drawTools() {
+  drawUsage();
+  const off = sending ? ' disabled' : '', starting = ((api && api.runs) || []).some((r) => r.working && r.job === 'new');
+  const building = runOf('app'), alone = !!api && !api.away && !api.share && api.shared === false;
+  const talking = talkKnown() && (api.talk.busy || []).length;
+  draw('tools', !api ? '' : `${talkKnown() ? `<button class="btn quiet" id="talk-btn" data-talk-open aria-expanded="${talkOn}"${talking ? ' title="Quinn is thinking about an answer"' : ''}>${talking ? '<i class="dot" aria-hidden="true"></i>' : ''}Talk it through</button>` : ''}${lessonsBtn()}${building ? `<button class="btn quiet" data-panel="rebuild" aria-expanded="${panel === 'rebuild'}">${esc(`Rebuilding ${us.app}…`)}</button>`
+    : behind() && us.rebuilds ? `<button class="btn" data-panel="rebuild" aria-expanded="${panel === 'rebuild'}">${esc(`Rebuild ${us.app}`)}</button>` : ''}${
+    starting ? '<span class="or">starting a job…</span>' : ''}${
+    api.share || alone ? `<button class="btn quiet" data-panel="share" aria-expanded="${panel === 'share'}">Other devices</button>`
+    : api.away && api.paired ? `<span class="or" title="This device is paired: it opens the board over an encrypted connection on any Wi-Fi">paired as ${esc(api.paired)}</span>`
+    : api.away && api.paired_here && (api.secure || []).length ? `<a class="btn" href="${esc(safeHref(api.secure[0]) ?? '')}/dashboard.html" title="This device is paired as ${esc(api.paired_here)}: the encrypted address opens the board on any Wi-Fi">Open the encrypted board</a><button class="btn quiet" data-out>Sign out</button>`
+    : api.away ? `${api.pairs ? `<button class="btn quiet" data-panel="pair" aria-expanded="${panel === 'pair'}">Pair this device</button>` : ''}<button class="btn quiet" data-out>Sign out</button>` : ''}`);
+  const shut = `<button class="shut" data-panel="" aria-label="Close" title="Close (Esc)">×</button>`;
+  // started: the window says how it is going and only offers to close; it goes on whether it's open or not
+  const rebuild = api && panel === 'rebuild' && us.rebuilds;
+  const html = rebuild && building ? `${shut}<span class="label">${esc(`Rebuilding ${us.app}`)}</span>
+      <p>Started ${esc(since(building.started))}. It goes on by itself: you can close this.</p>
+      <p><a href="${esc(safeHref(building.log) ?? '')}" target="_blank" rel="noopener">What it is doing</a></p>
+      <div class="row"><button class="btn" data-panel="">Close</button></div>`
+    : rebuild && !board.rebuild ? `${shut}<span class="label">${esc(`${upper(us.app)} is up to date`)}</span>
+      <p>It was built from what is on ${esc(us.base)} now.</p>
+      <div class="row"><button class="btn" data-panel="">Close</button></div>${told('@top')}`
+    : rebuild ? `${shut}<span class="label">${esc(`Rebuild ${us.app} from ${us.base}`)}</span>
+      <p>This runs the project’s own rebuild, the <code>rebuild</code> in <code>factory/config.json</code>. If a job is merging, the build waits its turn.</p>
+      <div class="row"><button class="btn solid" data-top="rebuild"${off}>Rebuild now</button><button class="btn quiet" data-panel=""${off}>Not now</button></div>${told('@top')}`
+    : alone && panel === 'share' ? `${shut}<span class="label">The board on other devices</span>
+      <p>The board is open to this computer only. To open it on a phone or another computer on a network you trust, set <code>"share": true</code> in <code>factory/config.json</code> and start the board again. Nothing is shared until you have also said here which network is yours.</p>
+      <div class="row"><button class="btn" data-panel="">Close</button></div>`
+    : api && api.share && panel === 'share' ? `${shut}<span class="label">The board on other devices</span>
+      ${shareNet(api.share, off)}${pairedHtml(api.share, off)}
+      <form class="pass" id="passform">
+        <label for="pass">${api.share.own ? 'Change your passcode' : 'Or set a passcode of your own, to use from now on'}</label>
+        <div class="row"><input id="pass" type="password" autocomplete="new-password" minlength="6" maxlength="64" placeholder="At least 6 characters" required${off}><button class="btn" data-top="passcode"${off}>${api.share.own ? 'Change it' : 'Set it'}</button></div>
+      </form>
+      <div class="row">${api.share.own ? `<button class="btn quiet" data-top="new-code"${off}>Use a code made by the board instead</button>` : `<button class="btn" data-top="new-code"${off}>Make a new code</button>`}<button class="btn quiet" data-panel=""${off}>Close</button></div>${told('@top') || `<p class="note">${api.share.own ? 'Changing the passcode signs every other device out' : 'A new code or a passcode signs every other device out'}: they sign in again with the new one.</p>`}`
+    : api && api.away && !api.paired && panel === 'pair' ? `${shut}<span class="label">Pair this device</span>${pairHere(off)}` : '';
+  draw('panel', html);
+  $('panel').hidden = !html;
+  for (const [k, v] of Object.entries(typed)) if ($(k) && $(k).value !== v) $(k).value = v;
+}
+// the board on other devices: only on a network the person trusts (their own: home, a phone's hotspot); on any other
+// nobody else can reach it, and the way in is to put this computer on the phone's hotspot
+function shareNet(sh, off) {
+  const net = sh.net, nets = sh.networks || [];
+  const list = nets.length ? `<p class="nets">Trusted: ${nets.map((n) => `<span>${esc(n.name)}${n.here ? ' <i>(this one)</i>' : ''} <button class="link" data-forget="${esc(n.id)}"${off}>Forget</button></span>`).join('')}</p>` : '';
+  if (!sh.at.length) return `<p>This computer isn’t on a network just now.</p>${list}`;
+  if (!net) return `<p class="warn">This computer can’t tell which network it is on, so other devices can’t reach the board here.</p>${list}`;
+  if (!net.trusted) return `<p class="warn">This network isn’t one you trust, so other devices can’t reach the board here: they get no answer at all.</p>
+      <p>Trust only a network that is yours: your home, your phone’s hotspot. Anywhere else, put this computer on your phone’s hotspot.</p>
+      <form class="pass" id="trustform"><label for="netname">Name this network</label>
+        <div class="row"><input id="netname" maxlength="40" placeholder="${net.hotspot ? 'My phone’s hotspot' : 'Home'}" autocomplete="off"${off}><button class="btn">Trust this network</button></div></form>${list}`;
+  return `<p>On a phone or another computer on <b>${esc(net.trusted)}</b>, open</p>
+      <p class="at">${sh.at.map((a) => `<b>${esc(a)}</b>`).join('<span> or </span>')}</p>
+      ${sh.own ? '<p>and type your passcode.</p>' : `<p>and type this code:</p>
+      <p class="code">${esc(sh.code)}</p>`}
+      <p>Whoever has the ${sh.own ? 'passcode' : 'code'} can do everything this page does. A device stays signed in for ${esc(sh.hours)} hours.</p>${list}`;
+}
+// paired devices (pairing.py): each holds a key of its own, so it opens the board over an encrypted connection on any
+// Wi-Fi this computer is on, office and café too; one is removed here and its key opens nothing any more
+function pairedHtml(sh, off) {
+  if (!sh.pairs) return '';
+  const devs = sh.devices || [];
+  return `<div class="pass"><span class="sub">Paired devices</span>${devs.length
+    ? `<p class="nets">${devs.map((d) => `<span>${esc(d.name)} <i>· ${d.seen ? `last used ${esc(since(d.seen))}` : 'not used yet'}</i> <button class="link" data-unpair="${esc(d.serial)}"${off}>Remove</button></span>`).join('')}</p>
+      <p>They open ${(sh.secure || []).map((x) => `<b>${esc(x)}</b>`).join(' or ')} on any Wi-Fi this computer is on, with no passcode: the connection is encrypted and only their keys get in.</p>`
+    : '<p>None yet. A paired device opens the board over an encrypted connection on any Wi-Fi this computer is on, office and café too. To pair one, open the board on it on a network you trust, and choose <b>Pair this device</b>.</p>'}</div>`;
+}
+// on another device: its own key, as a settings profile, and the steps to install it
+let pairing = null;
+function pairHere(off) {
+  if (pairing) return `<ol class="steps">
+      <li>Allow the download. Then open <b>Settings</b>: <b>Profile Downloaded</b> is near the top. Tap it, then <b>Install</b>.</li>
+      <li>In <b>Settings › General › About › Certificate Trust Settings</b>, turn on the one whose name starts with <b>Factory board</b>.</li>
+      <li>Open <b>${esc((pairing.secure || [])[0] || '')}</b> in Safari and bookmark it. It opens the board on any Wi-Fi that computer is on too: office, café, here. No passcode: Safari may ask once which certificate to use; choose <b>Factory board</b>.</li></ol>
+    ${told('@top')}<p class="note">If a Wi-Fi keeps devices apart, as many public and office networks do, the page says so: then use the board on its own computer.</p>
+    <div class="row"><button class="btn quiet" data-panel=""${off}>Close</button></div>`;
+  return `<p>A paired device opens the board over an encrypted connection on any Wi-Fi its computer is on, office and café too, not only on networks you trust. It gets a key of its own, as a settings profile you install once.</p>
+    <form class="pass" id="pairform"><label for="pairname">Name this device</label>
+      <div class="row"><input id="pairname" maxlength="40" placeholder="My phone" autocomplete="off"${off}><button class="btn">Get its key</button></div></form>
+    ${told('@top')}<div class="row"><button class="btn quiet" data-panel=""${off}>Close</button></div>`;
+}
+async function pairNow(name) {
+  sending = true; drawTools();
+  try {
+    const out = await decide({ do: 'pair', job: '', text: name });
+    pairing = out; said['@top'] = { text: out.said }; typed.pairname = '';
+    location.href = out.link;
+  } catch (err) { said['@top'] = { bad: true, text: err.message }; }
+  sending = false;
+  await poll();
+}
+// the list: what waits, what is picked, what is next up. Its add box is in the page itself, so typing survives
+const keyOf = (x) => `${x.line}|${x.text}`, todoOf = (key) => ((api && api.todo) || []).find((x) => keyOf(x) === key && x.state !== 'done');
+function drawTodo() {
+  const list = ((api && api.todo) || []).filter((x) => x.state !== 'done'), waiting = list.filter((x) => x.state === 'todo'), next = list.filter((x) => x.state === 'queued'), off = sending ? ' disabled' : '';
+  if (said['@todo'] && Date.now() - said['@todo'].at > 9000) delete said['@todo'];
+  for (const k of [...picked]) if (!waiting.some((x) => keyOf(x) === k)) picked.delete(k);
+  if (editing && !todoOf(editing)) editing = null;
+  $('todo-add').hidden = !api;
+  draw('todo-n', list.length ? String(list.length) : '');
+  const item = (x) => {
+    const k = esc(keyOf(x));
+    if (editing === keyOf(x)) return `<div class="item editing"><textarea id="edit" rows="4" aria-label="The request"></textarea>
+      <div class="foot"><button class="btn" data-todo="save" data-key="${k}"${off}>Save</button><button class="btn quiet" data-todo="cancel"${off}>Cancel</button><button class="btn quiet end" data-todo="remove" data-key="${k}"${off}>Take it off</button></div></div>`;
+    if (x.state === 'queued') return `<div class="item queued"><div class="text">${esc(x.text)}</div>
+      <div class="foot"><span class="label">Next up</span><button class="btn quiet" data-todo="hold" data-key="${k}"${off}>Hold it</button></div></div>`;
+    return `<div class="item"><label class="pick"><input type="checkbox" data-key="${k}"${picked.has(keyOf(x)) ? ' checked' : ''} aria-label="Pick: ${esc(x.text.slice(0, 60))}"></label><div class="text">${esc(x.text)}</div>
+      <div class="foot"><button class="btn quiet" data-todo="edit" data-key="${k}"${off}>Reword</button>${x.talk ? `<button class="from" data-talk-from="${esc(x.talk)}" title="This came out of a talk with Quinn: open it">from talk ${esc(String(x.talk).slice(0, 3))}</button>` : ''}</div></div>`;
+  };
+  const room = api && api.room ? `${api.room.running} of ${api.room.of} running` : '';
+  const html = !api ? `<div class="note">The list is kept by the board’s own server. Start it with <code>python3 factory/serve.py</code>, or double-click <code>factory/board.command</code>.</div>`
+    : `${waiting.length ? `<div class="acts"><button class="btn solid" data-todo="run"${picked.size && !sending ? '' : ' disabled'}>Run ${picked.size || ''} picked</button><button class="btn" data-todo="all"${off}>Run all ${waiting.length}</button></div>` : ''}${
+      told('@todo') ? `<div class="note">${told('@todo')}</div>` : ''}${next.map(item).join('')}${waiting.map(item).join('')}${
+      list.length ? `<div class="note">${next.length ? `${esc(room)}. What is next up starts as there is room.` : 'Pick some and run them, or run all. Each goes through intake first, which may come back with a question.'}</div>`
+        : '<div class="note">Nothing is waiting. Write a request above: add it to the list for later, or start it now.</div>'}`;
+  const was = document.activeElement, caret = was && was.id === 'edit' ? [was.selectionStart, was.selectionEnd] : null;
+  draw('todo-list', html);
+  const t = $('edit');
+  if (t) {
+    if (t.value !== (drafts['@edit'] ?? '')) t.value = drafts['@edit'] ?? '';
+    if (caret && document.activeElement !== t) { t.focus(); t.setSelectionRange(...caret); }
+  }
+}
+// the open job: what it waits for from a person, or who is working on it
+// Check and continue (serve.py `check_and_continue`): a stuck job is started again from its files; one that isn't is
+// left alone and the answer says what it is doing, with *Restart it anyway* for when the person knows better
+const forceable = {};
+const checkRow = (j, off) => `<div class="row"><button class="btn" data-do="check"${off}>Check and continue</button>${forceable[j.id] ? `<button class="btn quiet" data-do="restart"${off}>Restart it anyway</button>` : ''}</div>${told(j.id)}`;
+function drawActs() {
+  const j = job(open);
+  if (!j) return draw('act', '');
+  const id = esc(j.id), asks = j.stage === 'needs-info', waiting = NEEDS_YOU.has(j.stage), run = runOf(j.id), off = sending ? ' disabled' : '';
+  if (j.stage !== 'needs-human') delete suggest[j.id];
+  const why = asks ? 'Intake wants to know something before this is built: its questions are below.' : esc(j.note || 'Read the reviews, then choose.');
+  let html = '';
+  if (waiting && !api) {
+    html = `<div class="yours"><span class="label">${asks ? 'A question for you' : 'Needs you'}</span><p>${why}</p>${asks
+      ? `<button class="cmd" data-copy="/factory answer ${id} ">/factory answer ${id} &lt;your answer&gt;<small>copy</small></button>
+         <button class="cmd" data-copy="/factory drop ${id}">/factory drop ${id}<small>copy</small></button>`
+      : `<button class="cmd" data-copy="/factory approve ${id}">/factory approve ${id}<small>copy</small></button>
+         <button class="cmd" data-copy="/factory rework ${id} ">/factory rework ${id} &lt;what to change&gt;<small>copy</small></button>`}</div>`;
+  } else if (waiting) {
+    const yes = sure === `approve:${j.id}`, gone = sure === `drop:${j.id}`;
+    html = `<div class="yours"><span class="label">${asks ? 'A question for you' : 'Needs you'}</span><p>${why}</p>
+      ${asks ? '' : yes
+        ? `<div class="row"><span class="or">It goes to the merge queue: the whole checks run once more, then it is on ${esc(us.base)}.</span>
+            <button class="btn go" data-do="approve"${off}>Yes, merge it</button><button class="btn" data-sure=""${off}>Not yet</button></div>`
+        : `<div class="row"><button class="btn go" data-sure="approve:${id}"${off}>Approve it</button><span class="or">as it is</span></div>`}
+      <label class="label" for="note">${asks ? 'Your answer' : 'Or send it back with a note'}</label>
+      <textarea id="note" rows="3" placeholder="${asks ? 'Answer its questions, in your own words' : 'What to change, in your own words'}"></textarea>
+      <div class="row"><button class="btn${asks ? ' go' : ''}" data-do="${asks ? 'answer' : 'rework'}"${off}>${asks ? 'Send the answer' : 'Send it back to its builder'}</button>
+        ${!asks && suggest[j.id] ? `<button class="btn quiet" data-suggest${off}>Use the approver’s wording</button>` : ''}
+        ${gone ? `<span class="or end">Give it up? Its branch is kept.</span><button class="btn" data-do="drop"${off}>Yes, drop it</button><button class="btn quiet" data-sure=""${off}>No</button>`
+               : `<button class="btn quiet end" data-sure="drop:${id}"${off}>Drop it</button>`}</div>${told(j.id)}</div>`;
+  } else if (j.paused) {
+    const gone = sure === `drop:${j.id}`;
+    html = `<div class="driven"><span class="label">On hold</span><p>You put it on hold ${esc(since(j.paused))}, ${j.stage === 'on-hold'
+      ? `while it waited for ${esc((j.after || []).join(' and ') || 'another job')}. It stays here even once that is merged: Go on and it waits for it again, or goes on at once if it is merged by then.`
+      : `at ${esc(j.stage)}. Its files are kept as they were: nothing works on it and nothing is spent until you say Go on, and then it carries on from there.`}</p>
+      ${!api ? `<button class="cmd" data-copy="/factory go ${id}">/factory go ${id}<small>copy</small></button>` : `<div class="row"><button class="btn go" data-do="go"${off}>Go on</button>
+        ${gone ? `<span class="or end">Give it up? Its branch is kept.</span><button class="btn" data-do="drop"${off}>Yes, drop it</button><button class="btn quiet" data-sure=""${off}>No</button>`
+               : `<button class="btn quiet end" data-sure="drop:${id}"${off}>Drop it</button>`}</div>${told(j.id)}`}</div>`;
+  } else if (j.stage === 'on-hold') {
+    const gone = sure === `drop:${j.id}`;
+    html = `<div class="driven"><span class="label">On hold</span><p>${esc(j.note || 'It waits for another job to merge')}. It builds on that job, so it goes on by itself once that is merged: intake reads it again against what ${esc(us.base)} has then.</p>
+      ${!api ? `<button class="cmd" data-copy="/factory release ${id}">/factory release ${id}<small>copy</small></button>` : sure === `hold:${j.id}`
+        ? `<div class="row"><span class="or">Keep it here even when that job merges, until you say Go on?</span><button class="btn" data-do="hold"${off}>Yes, put it on hold</button><button class="btn quiet" data-sure=""${off}>No</button></div>${told(j.id)}` : `<div class="row"><button class="btn" data-do="release"${off}>Go on without waiting</button><button class="btn quiet" data-sure="hold:${id}"${off}>Put on hold</button>
+        ${gone ? `<span class="or end">Give it up? Its branch is kept.</span><button class="btn" data-do="drop"${off}>Yes, drop it</button><button class="btn quiet" data-sure=""${off}>No</button>`
+               : `<button class="btn quiet end" data-sure="drop:${id}"${off}>Drop it</button>`}</div>${told(j.id)}`}</div>`;
+  } else if (IN_THE_LOOP.has(j.stage) && run) {
+    html = `<div class="driven"><span class="label">From the board</span><p>A Claude session started here is working on it (${esc(age(run.started))}). <a href="${esc(safeHref(run.log) ?? '')}" target="_blank" rel="noopener">What it has said</a></p></div>`;
+  } else if (IN_THE_LOOP.has(j.stage) && api && api.stopped && j.id in api.stopped) {
+    const iso = api.stopped[j.id], past = iso && new Date(iso) <= Date.now();
+    html = `<div class="driven"><span class="label">Stopped at the usage limit</span><p>Claude's usage limit was reached while this job was being worked on. Nothing is lost: the job is in its files. ${
+      !iso ? 'When the limit ends couldn’t be read: once your usage has reset, Check and continue.'
+      : past ? 'The limit has ended: it is going on again now.' : `It goes on by itself as soon as the limit ends, at ${esc(clockAt(iso))}.`}</p>${checkRow(j, off)}</div>`;
+  } else if (IN_THE_LOOP.has(j.stage) && api && api.claude && Date.now() - Date.parse(j.updated) > 10 * 60000) {
+    html = `<div class="driven"><span class="label">Nothing has moved for ${esc(age(j.updated))}</span><p>A long run of the checks or a long think looks like this too. <b>Check and continue</b> looks first: it starts the job again only if nobody is really working on it.</p>${checkRow(j, off)}</div>`;
+  } else if (IN_THE_LOOP.has(j.stage) && api && api.claude) {
+    html = `<div class="driven quiet">${checkRow(j, off)}</div>`;
+  } else if (j.stage === 'merged' && lessonsKnown()) html = reportHtml(j, off);
+  else if (said[j.id]) html = `<div class="driven">${told(j.id)}</div>`;
+  if (holdable(j) && j.stage !== 'on-hold') {     // any job on the line: hold it, or give it up
+    const pause = sure === `hold:${j.id}`, gone = sure === `drop:${j.id}`;
+    html += `<div class="driven quiet"><div class="row">${pause
+      ? `<span class="or">Stop work on it and keep it where it is, until you say Go on?</span><button class="btn" data-do="hold"${off}>Yes, put it on hold</button><button class="btn quiet" data-sure=""${off}>No</button>`
+      : gone ? `<span class="or">Stop it and give it up? Its branch is kept.</span><button class="btn" data-do="drop"${off}>Yes, drop it</button><button class="btn quiet" data-sure=""${off}>No</button>`
+      : `<button class="btn quiet" data-sure="hold:${id}"${off}>Put on hold</button><button class="btn quiet end" data-sure="drop:${id}"${off}>Drop it</button>`}</div></div>`;
+  }
+  const more = api ? ((later[j.id] || {}).lines || []).filter((t) => !(api.todo || []).some((x) => x.text === t)) : [];
+  if (more.length) html += `<div class="driven"><span class="label">Left for later</span><p>${more.length === 1 ? 'One more part was' : `${more.length} more parts were`} set aside when this job was cut down to size.</p>
+      <div class="row"><button class="btn" data-later${off}>Put ${more.length === 1 ? 'it' : 'them'} on the list</button></div></div>`;
+  draw('act', html);
+  const t = $('note');
+  if (t && t.value !== (drafts[j.id] || '')) t.value = drafts[j.id] || '';
+  const r = $('report'), pick = reportPick[j.id] || {};
+  if (r && r.value !== (drafts[`@report:${j.id}`] || '')) r.value = drafts[`@report:${j.id}`] || '';
+  if ($('report-who')) $('report-who').value = pick.who || 'unsure';
+  if ($('report-label')) $('report-label').value = pick.label || '';
+}
+
+/* >>> markdown: as much of it as the agents write, read in one pass. Nothing of the source reaches the page unescaped:
+   every piece of text goes through esc(), every tag is written here, and a link goes only where safeHref() lets it */
+const splitLines = (text) => String(text ?? '').split(/\r\n|\r|\n/);
+
+// a line of text: first into pieces (text, code, a link, a run of asterisks), then the asterisks are paired up
+const LABEL_MOST = 500, ADDRESS_MOST = 2000;
+function pieces(text, linked) {
+  const out = [], none = new Set();        // none: the lengths of backtick run known not to come again
+  let from = 0, at = 0;
+  const cut = (to) => { if (to > from) out.push({ is: 'text', text: text.slice(from, to) }); };
+  const take = (piece, to) => { cut(at); out.push(piece); at = from = to; };
+  while (at < text.length) {
+    const c = text[at];
+    if (c === '`') {
+      let n = 1; while (text[at + n] === '`') n++;
+      let end = none.has(n) ? -1 : at + n;
+      while (end >= 0) {                   // the next run of exactly as many closes it
+        end = text.indexOf('`', end);
+        if (end < 0) break;
+        let m = 1; while (text[end + m] === '`') m++;
+        if (m === n) break;
+        end += m;
+      }
+      if (end > at + n) take({ is: 'code', text: text.slice(at + n, end) }, end + n);
+      else { if (end < 0) none.add(n); at += n; }
+    } else if (c === '[' && linked) {
+      const found = linkAt(text, at);
+      if (found) take({ is: 'link', ...found }, found.end); else at++;
+    } else if (c === '*') {
+      let n = 1; while (text[at + n] === '*') n++;
+      const before = text[at - 1] ?? ' ', after = text[at + n] ?? ' ';
+      const path = before === '/' || after === '/' || n > 3;       // a path's ** or a row of them: just asterisks
+      const opens = !path && /\S/.test(after) && (n > 1 || /[\s(>"'“‘[—–]/.test(before));
+      const closes = !path && /\S/.test(before) && (n > 1 || /[\s).,;:!?"'”’\]—–]/.test(after));
+      const runs = n < 3 ? [n] : opens ? [2, 1] : [1, 2];
+      const piece = path ? { is: 'text', text: '*'.repeat(n) } : { is: 'stars', runs, opens, closes };
+      take(piece, at + n);
+    } else at++;
+  }
+  cut(at);
+  return out;
+}
+function linkAt(text, at) {                // [words](where): short enough to be one, and somewhere a link may go
+  const close = text.slice(at + 1, at + 1 + LABEL_MOST).indexOf('](');
+  if (close < 1) return null;
+  const start = at + close + 3, length = text.slice(start, start + ADDRESS_MOST).search(/[\s)]/);
+  if (length < 1 || text[start + length] !== ')') return null;
+  const href = safeHref(text.slice(start, start + length));
+  return href === null ? null : { label: text.slice(at + 1, start - 2), href, end: start + length + 1 };
+}
+function inline(text, linked = true) {
+  const html = [], waiting = [], tags = { 1: 'em', 2: 'strong' }, count = { 1: 0, 2: 0 };
+  for (const piece of pieces(String(text ?? ''), linked)) {
+    if (piece.is === 'code') html.push(`<code>${esc(piece.text)}</code>`);
+    else if (piece.is === 'link') html.push(`<a href="${esc(piece.href)}" target="_blank" rel="noopener noreferrer">${inline(piece.label, false)}</a>`);
+    else if (piece.is === 'text') html.push(esc(piece.text));
+    else for (const n of piece.runs) {
+      if (piece.closes && count[n]) {      // what was opened inside it and never closed stays asterisks
+        let opener;
+        do { opener = waiting.pop(); count[opener.n]--; } while (opener.n !== n);
+        html[opener.place] = `<${tags[n]}>`; html.push(`</${tags[n]}>`);
+        continue;
+      }
+      if (piece.opens) { waiting.push({ n, place: html.length }); count[n]++; }
+      html.push('*'.repeat(n));
+    }
+  }
+  return html.join('');
+}
+
+// what kind of line each one is
+const BULLET = /^([ \t]*)(?:([-*+])|(\d{1,9})[.)])[ \t]+(\S.*)$/;
+function lineKind(line) {
+  const bare = line.trim();
+  if (!bare) return { is: 'blank' };
+  if (bare.startsWith('```')) return { is: 'fence' };
+  const hashes = /^#{1,6}(?=\s)/.exec(line);
+  if (hashes) return { is: 'heading', depth: Math.min(3, hashes[0].length), text: bare.slice(hashes[0].length).replace(/\s#+$/, '').trim() };
+  if (/^([-*_])(?:\s*\1){2,}$/.test(bare)) return { is: 'rule' };
+  if (bare[0] === '>') return { is: 'quote', text: bare.slice(bare[1] === ' ' ? 2 : 1) };
+  const b = BULLET.exec(line);
+  if (b) return { is: 'item', indent: b[1].replace(/\t/g, '    ').length, tag: b[2] ? 'ul' : 'ol', start: b[2] ? 1 : +b[3], text: b[4] };
+  if (bare.length > 1 && bare[0] === '|' && bare.endsWith('|')) return { is: 'row', bare };
+  return { is: 'text', text: bare, indented: /^\s/.test(line) };
+}
+const isRuler = (line) => !!line && line.is === 'row' && line.bare.includes('-') && /^[|:\s-]+$/.test(line.bare);
+function cells({ bare }) {                  // a table's row, its bars told from the ones in code and the ones written \|
+  const out = []; let cell = '', code = false;
+  for (let i = 1; i < bare.length; i++) {
+    if (bare[i] === '\\' && bare[i + 1] === '|') { cell += '|'; i++; }
+    else if (bare[i] === '|' && !code) { out.push(cell.trim()); cell = ''; }
+    else { if (bare[i] === '`') code = !code; cell += bare[i]; }
+  }
+  if (cell.trim()) out.push(cell.trim());
+  return out;
+}
+const BOXES = { ' ': '☐ ', x: '☑ ', X: '☑ ' }, DEEPEST = 10;
+const itemHtml = (text) => { const ticked = /^\[([ xX])\]\s+/.exec(text); return ticked ? BOXES[ticked[1]] + inline(text.slice(ticked[0].length)) : inline(text); };
+function listBlock(lines, at) {            // the lists open just now are a stack, the innermost last
+  const html = [], stack = []; let words = null;
+  const write = () => { if (words) html.push(itemHtml(words.join(' '))); words = null; };
+  const shutTop = () => { html.push(`</li></${stack.pop().tag}>`); };
+  for (; at < lines.length; at++) {
+    const line = lines[at];
+    if (line.is === 'blank') {
+      const next = lines[at + 1];
+      if (next && next.is === 'item' && next.indent >= stack[0].indent) continue;
+      break;
+    }
+    if (line.is === 'text' && line.indented) { words.push(line.text); continue; }
+    if (line.is !== 'item') break;
+    write();
+    while (stack.length > 1 && line.indent < stack[stack.length - 1].indent) shutTop();
+    let top = stack[stack.length - 1];
+    const deeper = !top || (line.indent > top.indent && stack.length < DEEPEST);
+    if (!deeper && top.tag !== line.tag) { if (stack.length === 1) break; shutTop(); top = null; }
+    if (deeper || !top) { stack.push({ indent: line.indent, tag: line.tag }); html.push(`<${line.tag}${line.tag === 'ol' && line.start > 1 ? ` start="${line.start}"` : ''}><li>`); }
+    else html.push('</li><li>');
+    words = [line.text];
+  }
+  write();
+  while (stack.length) shutTop();
+  return [html.join(''), at];
+}
+function tableBlock(lines, at) {
+  const row = (line, tag) => `<tr>${cells(line).map((c) => `<${tag}>${inline(c)}</${tag}>`).join('')}</tr>`;
+  let html = row(lines[at], 'th');
+  for (at += 2; lines[at] && lines[at].is === 'row'; at++) html += row(lines[at], 'td');
+  return [`<table>${html}</table>`, at];
+}
+function quoteBlock(lines, at, depth) {
+  const said = [];
+  for (; lines[at] && lines[at].is === 'quote'; at++) said.push(lines[at].text);
+  return [`<blockquote>${depth < DEEPEST ? blocks(said, depth + 1) : `<p>${inline(said.join(' '))}</p>`}</blockquote>`, at];
+}
+function fenceBlock(lines, at, raw) {
+  let end = at + 1;
+  while (end < lines.length && lines[end].is !== 'fence') end++;
+  return [`<pre><code>${esc(raw.slice(at + 1, end).join('\n'))}</code></pre>`, end + 1];
+}
+function paragraph(lines, at) {
+  const said = [];
+  do said.push(lines[at].text ?? lines[at].bare); while (lines[++at] && lines[at].is === 'text');
+  return [`<p>${inline(said.join(' '))}</p>`, at];
+}
+function blocks(raw, depth = 0) {
+  const lines = raw.map(lineKind), out = [];
+  for (let at = 0; at < lines.length;) {
+    const line = lines[at]; let html = '', next = at + 1;
+    if (line.is === 'heading') html = `<h${line.depth}>${inline(line.text)}</h${line.depth}>`;
+    else if (line.is === 'rule') html = '<hr>';
+    else if (line.is === 'fence') [html, next] = fenceBlock(lines, at, raw);
+    else if (line.is === 'quote') [html, next] = quoteBlock(lines, at, depth);
+    else if (line.is === 'item') [html, next] = listBlock(lines, at);
+    else if (line.is === 'row' && isRuler(lines[at + 1])) [html, next] = tableBlock(lines, at);
+    else if (line.is !== 'blank') [html, next] = paragraph(lines, at);
+    if (html) out.push(html);
+    at = next;
+  }
+  return out.join('\n');
+}
+
+// the lines a station's file opens with: its verdict as a stamp, then whatever else the factory reads
+const STAMP = /^(?:(?:VERDICT|GATE|DECISION|STATUS):\s*\S|APPROVE$|ESCALATE$)/, FIELD = /^([A-Z][A-Z-]*):\s+(.*)$/;
+const stampKind = (said) => (said.includes('NEEDS-INFO') ? 'ask' : said.includes('HOLD') ? 'hold' : /PASS|APPROVE|ACCEPT|READY/.test(said) ? 'good' : 'bad');
+const stampOf = (raw) => { const said = (raw[0] ?? '').trim(); return STAMP.test(said) ? said : ''; };
+function markdown(source) {
+  const raw = splitLines(source), stamp = stampOf(raw);
+  if (!stamp) return blocks(raw);
+  const fields = [];
+  let at = 1;
+  for (let m; (m = FIELD.exec(raw[at] ?? '')); at++) fields.push(`<b>${esc(m[1].toLowerCase())}</b> ${esc(m[2].trim())}`);
+  return `<p class="stamp ${stampKind(stamp)}">${esc(stamp)}</p>${fields.length ? `\n<p class="head">${fields.join(' · ')}</p>` : ''}\n${blocks(raw.slice(at))}`;
+}
+// the lines under a "## heading", up to the next heading as high; null when the file hasn't got it
+function under(raw, heading) {
+  const all = raw.map(lineKind), from = raw.findIndex((l) => /^##\s/.test(l) && heading.test(l.slice(2).trim()));
+  if (from < 0) return null;
+  const to = all.findIndex((l, n) => n > from && l.is === 'heading' && l.depth < 3);
+  return raw.slice(from + 1, to < 0 ? raw.length : to);
+}
+// what a file says first: its stamp and its "## Summary" (or, without one, its first paragraph)
+function summaryOf(text) {
+  const raw = splitLines(text), stamp = stampOf(raw);
+  let body = under(raw, /^summary$/i);
+  if (!body) {
+    const from = raw.findIndex((l, n) => (n || !stamp) && l.trim() && l[0] !== '#' && !FIELD.test(l)), stop = raw.findIndex((l, n) => n > from && !l.trim());
+    body = from < 0 ? [] : raw.slice(from, stop < 0 ? raw.length : stop);
+  }
+  return { stamp: stamp.replace(/^[A-Z]+:\s*/, '').split(/\s+[—-]\s+/)[0], body: body.join('\n').trim() };
+}
+/* <<< markdown */
+
+/* ── the reader ────────────────────────────────────────────────────────────── */
+function signIn(answer) {        // another device whose time is up, or a new code was made
+  if (answer.status === 401) location.replace('signin.html');
+  return answer;
+}
+// everything is asked for anew: the files change under the page
+const get = async (path) => signIn(await fetch(`${path}${path.includes('?') ? '&' : '?'}at=${Date.now()}`, { cache: 'no-store' }));
+async function pull(path, read = (r) => r.json()) {        // what is there, or null: missing, unreadable or nobody answering
+  try { const r = await get(path); return r.ok ? await read(r) : null; } catch { return null; }
+}
+const pullText = (path) => pull(path, (r) => r.text());
+const fileAt = (id, name) => `jobs/${[id, ...name.split('/')].map(encodeURIComponent).join('/')}`;
+// what the server lists in a folder: a plain file server answers a folder with a page of links
+async function listing(path) {
+  const page = new DOMParser().parseFromString(await pullText(path) ?? '', 'text/html'), names = [];
+  for (const link of page.links) {
+    let name = link.getAttribute('href');
+    try { name = decodeURIComponent(name); } catch { continue; }
+    if (/^\w[\w.-]*[/]?$/.test(name)) names.push(name);
+  }
+  return names;
+}
+const roundOf = (f) => { const m = /^round-(\d+)[/](.+)$/.exec(f); return m ? { n: +m[1], name: m[2] } : null; };
+// the order a job's files are read in: the request, intake, the spec, the build, each round, then how it ended
+const FIRST = ['request', 'intake', 'answers', 'spec', 'build'], LAST = ['rework', 'decision'];
+function place(f) {
+  const r = roundOf(f), name = (r ? r.name : f).replace(/\.md$/, ''), [, base, older] = name.match(/^(.*?)(?:-(\d+))?$/);
+  if (r) return 100 + r.n * 10 + (name === 'checks' ? 0 : name === 'merge-checks' ? 9 : 1);
+  if (FIRST.includes(base)) return FIRST.indexOf(base) * 10 + (older ? +older : 9);      // intake-1 before intake
+  if (LAST.includes(base)) return 9000 + LAST.indexOf(base) * 10 + (older ? +older : 9);
+  return 5000;
+}
+async function jobFiles(id) {
+  const base = `jobs/${encodeURIComponent(id)}/`, top = await listing(base), found = top.filter((f) => f.endsWith('.md'));
+  for (const d of top.filter((f) => /^round-\d+\/$/.test(f))) for (const f of await listing(base + d)) if (f.endsWith('.md')) found.push(d + f);
+  return found.sort((a, b) => place(a) - place(b) || a.localeCompare(b));
+}
+// PASS or CHANGES, for a round's checks and reviews, as the board has them
+function verdictOf(j, f) {
+  const at = roundOf(f), r = at && (j.rounds || [])[at.n - 1];
+  if (!r) return '';
+  if (at.name === 'checks.md') return { PASS: 'PASS', FAIL: 'CHANGES' }[r.gate] || '';
+  return at.name.startsWith('review-') ? (r.reviews || {})[labelOf(f)] || '' : '';
+}
+// reading order: by place, and within a round the reviewers as the board names them
+const inOrder = (j) => (a, b) => place(a) - place(b) || ((j && j.reviewers) || []).indexOf(labelOf(a)) - ((j && j.reviewers) || []).indexOf(labelOf(b)) || a.localeCompare(b);
+const labelOf = (f) => (roundOf(f)?.name ?? f).replace(/^review-/, '').replace(/\.md$/, '').replace(/^merge-checks$/, 'whole suite');
+function drawReader() {
+  const j = job(open);
+  if (!j) return;
+  const stage = STAGE_NAME[j.stage] || (STAGES.find((s) => s.key === j.stage) || {}).name || j.stage;
+  draw('head', `<h2>${esc(j.title || j.id)}</h2>
+    <button class="close" id="close" title="Close (Esc)">Close</button>
+    ${cats(j)}
+    <div class="meta">${esc([j.id, j.branch, stage + (j.round >= 1 ? `, round ${j.round}` : ''), spent(j)].filter(Boolean).join(' · '))}${
+      j.size && Object.keys(j.agents || {}).length ? `<br>${esc(Object.entries(j.agents).map(([k, v]) => `${k.replace(/^review-/, '')} ${v}${(j.short || []).includes(k) ? ' (less than it needs)' : ''}`).join(' · '))}` : ''}</div>
+    ${j.feature ? `<div class="asked"><span class="label">Asked for</span>${esc(j.feature)}</div>` : ''}`);
+  drawActs();
+  // first the glance; then the files in the order they're read. A round lists its checks and every reviewer the
+  // board names (one still out is listed, waiting), then whatever else is in its folder
+  const rows = [], used = new Set(), row = (f, group, there = true) => { if (!used.has(f)) { used.add(f); rows.push({ f, label: labelOf(f), group, v: verdictOf(j, f), there }); } };
+  (j.rounds || []).forEach((r, i) => {
+    const d = `round-${i + 1}/`;
+    if (r.gate || files.includes(`${d}checks.md`) || (i + 1 === j.round && j.stage === 'gate')) row(`${d}checks.md`, `Round ${i + 1}`, files.includes(`${d}checks.md`));
+    for (const name of Object.keys(r.reviews || {})) row(`${d}review-${name}.md`, `Round ${i + 1}`, files.includes(`${d}review-${name}.md`));
+  });
+  for (const f of files) { const at = roundOf(f); row(f, at ? `Round ${at.n}` : ''); }
+  rows.sort((a, b) => inOrder(j)(a.f, b.f));
+  if (liveable(j)) rows.unshift({ f: LIVE, label: 'Right now', group: '', v: '', there: true, dot: IN_THE_LOOP.has(j.stage) && j.stage !== 'gate' });
+  if (files.length) rows.unshift({ f: GLANCE, label: 'At a glance', group: '', v: '', there: true });
+  let group = '';
+  draw('files', rows.length ? rows.map((x) => {
+    const head = x.group !== group && (x.group || place(x.f) >= 9000) ? `<div class="label">${esc(x.group || 'The end')}</div>` : '';
+    group = x.group;
+    const mark = x.v === 'PASS' ? '✓' : x.v === 'CHANGES' ? '✕' : x.there ? '' : '…';
+    return `${head}<button data-file="${esc(x.f)}" class="${x.f === file ? 'on' : ''}${x.f === GLANCE || x.f === LIVE ? ' tab' : ''}"${x.there ? '' : ' disabled title="Not in yet"'}><span>${esc(x.label)}</span>${x.dot ? '<i class="dot" title="Someone is at work on it"></i>' : `<span class="${esc(x.v || '')}"${x.v ? ` title="${esc(x.v)}"` : ''}>${mark}</span>`}</button>`;
+  }).join('') : '<div class="label">No files yet</div>');
+}
+async function readFile() {
+  const id = open, f = file;
+  if (!id || !f) { if (shownDoc !== '') { shownDoc = ''; $('doc').innerHTML = '<p class="none">Nothing written yet. Files appear here as each agent finishes.</p>'; } return; }
+  const fetchOne = (name) => pullText(fileAt(id, name));
+  let text = null, html = null;
+  if (f === GLANCE) {
+    // every file's opening, in reading order: enough to follow a job without opening anything
+    const j = job(id), names = [...files].sort(inOrder(j)), texts = await Promise.all(names.map(fetchOne));
+    text = texts.join('\u0000') + '\u0000' + JSON.stringify([j && j.stage, j && j.note, j && j.round, j && j.rounds, j && doing(j), j && spent(j)]);
+    html = (j ? tldr(j, names, texts) : '') + '<div class="label by-file">File by file</div>' + names.map((name, i) => {
+      if (texts[i] === null) return '';
+      const sum = summaryOf(texts[i]), at = roundOf(name), v = (j && verdictOf(j, name)) || sum.stamp;
+      const kind = /NEEDS-INFO/.test(v) ? 'ASK' : /HOLD/.test(v) ? 'HOLD' : /PASS|APPROVE|ACCEPT|READY/.test(v) ? 'PASS' : v ? 'CHANGES' : '';
+      return `<section class="glance"><button data-file="${esc(name)}" title="Open the whole file"><span>${esc((at ? `Round ${at.n} · ` : '') + labelOf(name))}</span>${v ? `<small class="${kind}">${esc(v)}</small>` : ''}</button>${sum.body ? markdown(sum.body) : '<p class="none">No summary in this file.</p>'}</section>`;
+    }).join('');
+  } else if (f === LIVE) {
+    const list = (await pull(`api/doing?job=${encodeURIComponent(id)}&steps=40`))?.doing || [];
+    text = html = nowHtml(job(id), list);
+  } else text = await fetchOne(f);
+  if (id !== open || f !== file) return;
+  const key = `${id}/${f}\n${text}`;
+  if (key === shownDoc) return;
+  const fresh = !shownDoc || !shownDoc.startsWith(`${id}/${f}\n`);
+  shownDoc = key;
+  const shown = html ?? (text === null ? null : markdown(text));
+  $('doc').innerHTML = shown ?? '<p class="none">Couldn’t read this file.</p>';
+  if (fresh) $('doc').scrollTop = 0;
+}
+// what a card opens on: the questions when intake has some, else the glance over every file
+const liveable = (j) => !['merged', 'dropped', 'on-hold'].includes(j.stage);
+const pick = (j) => (j.stage === 'needs-info' && files.includes('intake.md') ? 'intake.md' : files.length ? GLANCE : liveable(j) ? LIVE : null);
+const showPicked = () => $('files').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+// who is at work on the open job right now, and the last things it did: read by the server from Claude Code's own
+// records of its agents (what an agent ran, read, changed and said; never what came back)
+const CREW = { intake: 'Intake', 'spec-writer': 'The spec-writer', builder: 'The builder', approver: 'The approver' };
+const crew = (a) => CREW[a] || (a.startsWith('review-') ? `The ${a.slice(7)} reviewer` : a || 'An agent');
+const clock = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); };
+function nowHtml(j, list) {
+  if (!j) return '';
+  if (!list.length) return `<p class="none">${j.stage === 'gate' ? 'The checks are running. They are a script, not an agent, so there are no steps to show; their result appears under this round when they are done.'
+    : NEEDS_YOU.has(j.stage) ? 'Nobody is at work on it: it waits for you.' : 'Nobody is at work on it right now.'}</p>`;
+  const live = list.some((a) => !a.done);
+  return `<div class="now${live ? '' : ' over'}">${live ? '' : `<p class="none">${j.stage === 'gate' ? 'The checks are running: a script, so it has no steps to show. ' : ''}Nobody is at work on it right now. The last to be:</p>`}${list.map((a) => {
+    const quiet = (Date.now() - Date.parse(a.last)) / 1000, thinking = a.thinking ? (Date.now() - Date.parse(a.thinking)) / 1000 : 0;      // an answer being thought out: nothing shows until it is written
+    return `<p class="who"><b>${esc(crew(a.agent))}</b>${a.model ? ` · ${esc(a.model)}` : ''} · ${a.done ? `finished ${esc(since(a.last))}`
+      : `at work for ${esc(span((Date.now() - Date.parse(a.started)) / 1000).replace(/^now$/, 'a moment'))}${thinking > 150 ? ` · thinking it over for ${esc(span(thinking))}` : quiet > 150 ? ` · nothing new for ${esc(span(quiet))}` : ''}`}</p>
+      <ol>${(a.did || []).map((x) => `<li><time>${esc(clock(x.at))}</time><span>${esc(x.did)}</span></li>`).join('')}</ol>`; }).join('')}</div>`;
+}
+// the short of a job, over its files' summaries: what it needs from you, where it is, what it is, how it has gone.
+// A line each, taken from the board and from the first sentence of each file's own summary
+const gist = (md, n = 260) => {
+  const line = splitLines(md).map((l) => l.replace(/^\s*(?:[-*>]|\d+[.)])\s+/, '').trim()).find(Boolean) || '';
+  const m = line.match(/^(.*?[.!?])(?=\s+[A-Z“"`*(]|$)/), one = m ? m[1] : line;
+  return one.length > n ? `${one.slice(0, n - 1).trimEnd()}…` : one;
+};
+const questions = (text) => (under(splitLines(text), /^questions?$/i) || []).filter((l) => lineKind(l).is === 'item').slice(0, 4).map((l) => gist(l, 320));
+function tldr(j, names, texts) {
+  const of = (name) => { for (let i = names.length - 1; i >= 0; i--) if (names[i] === name && texts[i] !== null) return { text: texts[i], sum: summaryOf(texts[i]) }; return null; };
+  const rows = [], add = (k, v, cls) => { if (v) rows.push(`<dt${cls ? ` class="${cls}"` : ''}>${k}</dt><dd>${v}</dd>`); };
+  const intake = of('intake.md'), spec = of('spec.md'), build = of('build.md'), end = of('decision.md'), r = (j.rounds || [])[j.round - 1] || {};
+  if (j.stage === 'needs-info') {
+    const qs = intake ? questions(intake.text) : [];
+    add('Needs you', qs.length > 1 ? `<ol>${qs.map((q) => `<li>${inline(q)}</li>`).join('')}</ol>` : inline(qs[0] || j.note || 'Intake has a question for you.'), 'you');
+  } else if (j.stage === 'needs-human') add('Needs you', inline(j.note || 'Read the reviews, then choose.'), 'you');
+  const busy = doing(j);
+  add('Now', j.paused ? `On hold: you put it there ${esc(since(j.paused))}. Nothing works on it until you say Go on.` : j.stage === 'merged' ? `Merged${j.ended ? ` ${esc(since(j.ended))}` : ''}, on ${esc(us.base)}.` : j.stage === 'on-hold' ? esc(j.note || 'On hold: it waits for another job to merge.')
+    : busy ? esc(busy[0].toUpperCase() + busy.slice(1)) + (j.round > 1 ? `, round ${esc(j.round)}` : '') + '.' : '');
+  if (build) add('Built', inline(gist(build.sum.body)));      // once it is built, that says what it is
+  else add('What', inline(gist((spec && spec.sum.body) || (intake && intake.sum.body) || j.feature || j.title || j.id)));
+  const marks = [['checks', r.gate === 'PASS' ? 'PASS' : r.gate === 'FAIL' ? 'CHANGES' : r.gate ? 'pending' : ''], ...Object.entries(r.reviews || {}).map(([k, v]) => [k, v === 'PASS' || v === 'CHANGES' ? v : 'pending'])].filter((m) => m[1]);
+  if (marks.length) {
+    const said = Object.entries(r.reviews || {}).filter(([, v]) => v === 'CHANGES').map(([k]) => { const f = of(`round-${j.round}/review-${k}.md`); return f ? `<small><b>${esc(k)}:</b> ${inline(gist(f.sum.body))}</small>` : ''; }).join('');
+    add(`Round ${esc(j.round)}`, `<span class="marks">${marks.map(([k, v]) => `<span class="${v}">${esc(k)} ${v === 'PASS' ? '✓' : v === 'CHANGES' ? '✕' : '…'}</span>`).join(' · ')}</span>${said}`);
+  }
+  if (end) { const line = (splitLines(end.text)[1] || '').trim(); add('Decision', `<b>${esc(end.sum.stamp || 'Decided')}</b>${line && !line.startsWith('#') && !/^APPROVE/.test(end.sum.stamp) ? `: ${inline(gist(line))}` : ''}`); }      // an approval's line says again what was built
+  if (etaOf(j)) add(j.stage === 'on-hold' || NEEDS_YOU.has(j.stage) ? 'Then done' : 'Done about', etaRow(etaOf(j)));
+  add('So far', esc(spent(j)));
+  return `<section class="tldr k-${kindOf(j)}"><span class="label">In short</span><dl>${rows.join('')}</dl></section>`;
+}
+async function refreshReader() {
+  const id = open, j = job(id);
+  if (!j) return;
+  let found = [];
+  try { found = await jobFiles(id); } catch {}
+  if (id !== open) return;
+  files = found;
+  if (j.stage === 'needs-human' && !(id in suggest) && files.includes('decision.md')) {
+    const worded = /`\/factory rework \S+ ([^`]+)`/.exec(await pullText(fileAt(id, 'decision.md')) ?? '');
+    suggest[id] = worded ? worded[1].trim() : '';
+    if (id !== open) return;
+  }
+  if (api && (later[id] || {}).at !== j.updated) {          // what intake or the spec set aside, as lines ready for the list
+    const lines = [];
+    for (const f of ['intake.md', 'spec.md']) if (files.includes(f)) {
+      for (const l of splitLines(await pullText(fileAt(id, f)))) { const m = /^\s*- \[ \]\s+(\S.*)$/.exec(l); if (m) lines.push(m[1].trim().replace(/\s+/g, ' ')); }
+    }
+    if (id !== open) return;
+    later[id] = { at: j.updated, lines: [...new Set(lines)] };
+    drawActs();
+  }
+  const was = file;
+  if (!file || (file === LIVE ? !liveable(j) : file !== GLANCE && !files.includes(file))) file = pick(j);
+  drawReader();
+  if (file !== was) showPicked();
+  await readFile();
+}
+function openJob(id) {
+  if (!job(id)) return;
+  if (open !== id) { open = id; file = null; files = []; shownDoc = null; $('doc').innerHTML = ''; }
+  $('reader').classList.add('on'); $('reader').setAttribute('aria-hidden', 'false');
+  history.replaceState(null, '', `#${encodeURIComponent(id)}`);
+  drawBoard(); drawReader(); refreshReader();
+  $('close')?.focus({ preventScroll: true });
+}
+function closeJob() {
+  const was = open;
+  open = null; file = null;
+  $('reader').classList.remove('on'); $('reader').setAttribute('aria-hidden', 'true');
+  history.replaceState(null, '', location.pathname + location.search);
+  drawBoard();
+  if (was) $('board').querySelector(`.job[data-id="${CSS.escape(was)}"]`)?.focus({ preventScroll: true });
+}
+
+on('board', 'click', (e) => {
+  if (within(e, '[data-more]')) { allMerged = true; drawBoard(); return; }
+  const f = within(e, '[data-fold]');
+  if (f) {
+    const id = f.dataset.fold;
+    unfolded[id] = f.getAttribute('aria-expanded') !== 'true';
+    drawBoard();
+    $('board').querySelector(`[data-fold="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  const a = within(e, '.cardacts button');
+  if (a) return cardDo(a);
+  const c = within(e, '.job');
+  if (c) (open === c.dataset.id ? closeJob : openJob)(c.dataset.id);
+});
+async function cardDo(b) {
+  const id = b.dataset.job;
+  if ('reportOpen' in b.dataset) { reporting[id] = true; delete said[id]; openJob(id); return setTimeout(() => $('report')?.focus(), 180); }
+  if ('sure' in b.dataset) { sure = b.dataset.sure || null; drawBoard(); return drawActs(); }
+  if (!b.dataset.do || sending) return;
+  sending = true; drawBoard(); drawActs();
+  try { said[id] = { text: await send(b.dataset.do, id, '') }; sure = null; } catch (err) { said[id] = { bad: true, text: err.message }; }
+  sending = false;
+  await poll();
+}
+on('reader', 'click', async (e) => {
+  if (within(e, '#close')) return closeJob();
+  const f = within(e, '[data-file]');
+  if (f) { file = f.dataset.file; shownDoc = null; drawReader(); showPicked(); return readFile(); }
+  const c = within(e, '[data-copy]');
+  if (c) { try { await navigator.clipboard.writeText(c.dataset.copy); c.querySelector('small').textContent = 'copied'; } catch { c.querySelector('small').textContent = 'select it to copy'; } }
+});
+on('act', 'input', (e) => { if (e.target.id === 'note' && open) drafts[open] = e.target.value; if (e.target.id === 'report' && open) drafts[`@report:${open}`] = e.target.value; });
+on('act', 'change', (e) => {
+  if (!open || !['report-who', 'report-label'].includes(e.target.id)) return;
+  reportPick[open] = { ...(reportPick[open] || {}), [e.target.id === 'report-who' ? 'who' : 'label']: e.target.value };
+});
+on('act', 'click', async (e) => {
+  const b = within(e, 'button'), id = open;
+  if (!b || !id || 'copy' in b.dataset) return;
+  if ('sure' in b.dataset) { sure = b.dataset.sure || null; drawBoard(); return drawActs(); }
+  if ('suggest' in b.dataset) { drafts[id] = suggest[id]; delete said[id]; drawActs(); return $('note')?.focus(); }
+  if (b.dataset.report) return reportDo(b.dataset.report, id);
+  if ('later' in b.dataset) {
+    if (sending) return;
+    sending = true; drawActs();
+    for (const t of ((later[id] || {}).lines || []).filter((t) => !(api.todo || []).some((x) => x.text === t))) { try { await send('todo-add', '', t); } catch {} }
+    sending = false;
+    return poll();
+  }
+  const what = b.dataset.do, worded = what === 'rework' || what === 'answer', text = (drafts[id] || '').trim();
+  if (!what) return;
+  if (worded && !text) { said[id] = { bad: true, text: what === 'rework' ? 'Write what to change first.' : 'Write your answer first.' }; return drawActs(); }
+  sending = true; drawActs();
+  try { said[id] = { text: await send(what, id, worded ? text : '') }; delete drafts[id]; sure = null; forceable[id] = what === 'check' && !!(lastOut || {}).force; } catch (err) { said[id] = { bad: true, text: err.message }; }
+  sending = false;
+  await poll();
+});
+on('tools', 'click', async (e) => {
+  if (within(e, '[data-talk-open]')) return talkOn ? closeTalk() : openTalk();
+  if (within(e, '[data-learnt-open]')) return learntOn ? closeLearnt() : openLearnt();
+  if (within(e, '[data-out]')) { await post('api/signout', { do: 'signout' }).catch(() => {}); return location.replace('signin.html'); }
+  const b = within(e, '[data-panel]');
+  if (!b) return;
+  panel = panel === b.dataset.panel ? null : b.dataset.panel;
+  delete said['@top'];
+  drawTools();
+});
+on('panel', 'click', async (e) => {
+  const b = within(e, 'button');
+  if (!b) return;
+  if ('panel' in b.dataset) { panel = null; return drawTools(); }
+  if (b.dataset.forget) return topDo('forget', b.dataset.forget);
+  if (b.dataset.unpair) return topDo('unpair', b.dataset.unpair);
+  if (b.dataset.top !== 'rebuild' && b.dataset.top !== 'new-code') return;
+  await topDo(b.dataset.top);
+});
+async function topDo(what, text) {
+  sending = true; drawTools();
+  try { said['@top'] = { text: await send(what, '', text) }; if (what === 'passcode') typed.pass = ''; if (what === 'trust') typed.netname = ''; } catch (err) { said['@top'] = { bad: true, text: err.message }; }
+  sending = false;
+  await poll();
+}
+// what is typed in the window, kept while it is drawn again: a passcode of one's own (kept by the server only as a
+// hash, never shown again) and a trusted network's name
+const typed = { pass: '', netname: '', pairname: '' };
+on('panel', 'input', (e) => { if (e.target.id in typed) typed[e.target.id] = e.target.value; });
+on('panel', 'submit', (e) => {
+  e.preventDefault();
+  if (sending) return;
+  if (e.target.id === 'passform') topDo('passcode', typed.pass);
+  if (e.target.id === 'trustform') topDo('trust', typed.netname.trim() || $('netname').placeholder);
+  if (e.target.id === 'pairform') pairNow(typed.pairname.trim() || $('pairname').placeholder);
+});
+// the usage limit's bar: what happens when it ends, and continuing the jobs it stopped
+async function limitDo(what, text) {
+  sending = true; drawLimit();
+  try { said['@limit'] = { text: await send(what, '', text) }; } catch (err) { said['@limit'] = { bad: true, text: err.message }; }
+  sending = false;
+  await poll();
+}
+on('limitbar', 'click', (e) => { if (within(e, '[data-continue]') && !sending) limitDo('check-all'); });
+// the list
+async function todo(what, text, more, then) {
+  if (!api) return;
+  sending = true; drawTodo();
+  try { said['@todo'] = { text: await send(what, '', text, more), at: Date.now() }; if (then) then(); } catch (err) { said['@todo'] = { bad: true, text: err.message, at: Date.now() }; }
+  sending = false;
+  await poll();
+}
+const named = (key) => { const x = todoOf(key); return x ? { line: x.line, was: x.text } : null; };
+on('todo', 'input', (e) => { if (e.target.id === 'add') drafts['@add'] = e.target.value; if (e.target.id === 'edit') drafts['@edit'] = e.target.value; });
+on('todo', 'change', (e) => {
+  const k = e.target.dataset && e.target.dataset.key;
+  if (e.target.type !== 'checkbox' || !k) return;
+  if (e.target.checked) picked.add(k); else picked.delete(k);
+  delete said['@todo'];
+  drawTodo();
+});
+on('todo', 'keydown', (e) => {
+  const { key, target: { id } } = e, press = (button) => { e.preventDefault(); $('todo').querySelector(`[data-todo="${button}"]`)?.click(); };
+  if (key === 'Enter' && id === 'add' && !e.shiftKey) press('add');
+  if (key === 'Enter' && id === 'edit' && (e.metaKey || e.ctrlKey)) press('save');
+  if (key === 'Escape' && id === 'edit') { e.stopPropagation(); editing = null; drawTodo(); }
+});
+on('todo', 'click', (e) => {
+  const from = within(e, '[data-talk-from]');
+  if (from) return openTalk(from.dataset.talkFrom);
+  const b = within(e, '[data-todo]');
+  if (!b || sending) return;
+  const what = b.dataset.todo, key = b.dataset.key, words = (drafts['@add'] || '').trim(), clear = () => { delete drafts['@add']; $('add').value = ''; };
+  if (what === 'talk') { if (words && !$('say').value.trim()) { $('say').value = words; clear(); } return openTalk(null); }      // a new talk, with what was typed
+  if (what === 'add' || what === 'now') {
+    if (!words) { said['@todo'] = { bad: true, text: 'Write the request first.', at: Date.now() }; drawTodo(); return $('add').focus(); }
+    return what === 'add' ? todo('todo-add', words, null, clear) : todo('new', words, null, clear);
+  }
+  if (what === 'edit') { editing = key; drafts['@edit'] = (todoOf(key) || {}).text || ''; delete said['@todo']; drawTodo(); return $('edit')?.focus(); }
+  if (what === 'cancel') { editing = null; return drawTodo(); }
+  if (what === 'all') return todo('todo-run-all', '', null, () => picked.clear());
+  if (what === 'run') return todo('todo-run', '', { items: [...picked].map(named).filter(Boolean) }, () => picked.clear());
+  const it = named(key);
+  if (!it) return drawTodo();
+  if (what === 'save') return todo('todo-edit', drafts['@edit'] || '', it, () => { editing = null; });
+  if (what === 'remove') return todo('todo-remove', '', it, () => { editing = null; });
+  if (what === 'hold') return todo('todo-hold', '', it);
+});
+document.addEventListener('pointerdown', (e) => {   // a click anywhere else closes the window over the board
+  if (panel && !within(e, '#panel, #tools')) { panel = null; drawTools(); }
+});
+const onEscape = (act, first) => document.addEventListener('keydown', ({ key }) => key === 'Escape' && act(), first);
+onEscape(() => {
+  if (panel) { panel = null; drawTools(); } else if (learntOn) closeLearnt(); else if (talkOn) closeTalk(); else if (open) closeJob();
+});
+
+/* ── Talk: thinking an idea through with Quinn, the producer (serve.py api/talks, talk.py) ─────────────────────── */
+// A place to work an idea out before it is asked for: the more a talk has settled, the less intake has to ask.
+// Each reply is a Claude run on the board's computer: it arrives by asking again every two seconds.
+let talkOn = false, talkId = null, talkList = [], talkData = null, talkPane = 'convo', renaming = false, offerEdits = {};
+const talkKnown = () => !!api && 'talk' in api;
+const talkSays = (k) => { const x = said[`@talk:${k}`]; return x && Date.now() - (x.at || 0) < 9000 ? told(`@talk:${k}`) : ''; };
+const elapsed = (iso) => { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+let talkSeen = false;
+async function openTalk(id) {        // undefined: the talk open before, or the latest one; null: a new talk
+  if (!talkKnown()) return;
+  talkOn = true;
+  if (id !== undefined) { if (id !== talkId) { talkData = null; renaming = false; offerEdits = {}; } talkId = id; talkPane = id ? 'convo' : (window.innerWidth < 700 && talkList.length ? 'list' : 'convo'); }
+  $('talk').classList.add('on'); $('talk').setAttribute('aria-hidden', 'false');
+  history.replaceState(null, '', `#talk${talkId ? `/${encodeURIComponent(talkId)}` : ''}`);
+  drawTalk();
+  await talkPoll();
+  if (id === undefined && !talkId && !talkSeen) { const last = talkList.find((t) => !t.closed); if (last) { talkId = last.id; history.replaceState(null, '', `#talk/${encodeURIComponent(talkId)}`); await talkPoll(); } }
+  talkSeen = true;
+  drawTalk();
+  setTimeout(() => (talkId || !talkList.length ? $('say') : $('talks').querySelector('.tk'))?.focus({ preventScroll: true }), 170);
+}
+function closeTalk() {
+  talkOn = false; renaming = false;
+  $('talk').classList.remove('on'); $('talk').setAttribute('aria-hidden', 'true');
+  history.replaceState(null, '', location.pathname + location.search);
+  $('talk-btn')?.focus({ preventScroll: true });
+}
+async function talkPoll() {
+  if (!talkOn || !talkKnown()) return;
+  talkList = (await pull('api/talks'))?.talks || talkList;
+  if (talkId) {
+    try { const r = await get(`api/talk?id=${encodeURIComponent(talkId)}`); if (r.ok) talkData = await r.json(); else if (r.status === 404) { talkId = null; talkData = null; } } catch {}
+  }
+}
+function talkHead() {
+  const t = talkData, off = sending ? ' disabled' : '';
+  const name = !talkId ? '<h2>A new talk<small>with Quinn, the producer</small></h2>'
+    : renaming ? `<input id="talkname" maxlength="80" aria-label="The talk's name" value="${esc(t ? t.title : '')}"><button class="btn" data-talk="rename-save"${off}>Save</button><button class="btn quiet" data-talk="rename-cancel">Cancel</button>`
+    : `<h2>${esc(t ? t.title : '…')}<small>talk ${esc(talkId.slice(0, 3))} with Quinn, the producer${t && t.closed ? ' · closed' : ''}</small></h2>${t ? `<button class="btn quiet" data-talk="rename"${off}>Rename</button>${t.closed ? `<button class="btn quiet" data-talk="reopen"${off}>Open it again</button>` : `<button class="btn quiet" data-talk="close"${off}>Close it</button>`}` : ''}`;
+  const tab = (p, words) => `<button data-pane="${p}" aria-pressed="${talkPane === p}">${words}</button>`;
+  return `<span class="label">Talk it through</span>${name}<button class="shut" data-talk="shut" title="Close (Esc)">Close</button>
+    <div class="tabs" role="group" aria-label="Show">${tab('list', `Talks${talkList.length ? ` (${talkList.length})` : ''}`)}${tab('convo', 'Conversation')}${talkId ? tab('notes', 'Notes') : ''}</div>`;
+}
+function talksHtml() {
+  const row = (t) => `<button class="tk${t.id === talkId ? ' on' : ''}${t.closed ? ' shut' : ''}" data-open="${esc(t.id)}"${t.id === talkId ? ' aria-current="true"' : ''}>
+      <b>${esc(t.title)}</b>${t.state ? `<span>${esc(t.state)}</span>` : t.last ? `<span>${esc(t.last.who === 'you' ? 'You: ' : 'Quinn: ')}${esc(t.last.text)}</span>` : ''}
+      <small>${t.busy ? '<i class="dot"></i>Quinn is thinking' : `${esc(t.id.slice(0, 3))} · ${esc(t.updated ? since(t.updated) : '')}`}${t.closed ? ' · closed' : ''}</small></button>`;
+  const open = talkList.filter((t) => !t.closed), shut = talkList.filter((t) => t.closed);
+  return `<div class="new"><button class="btn${talkId ? '' : ' solid'}" data-talk="new">New talk</button></div>${
+    talkList.length ? open.map(row).join('') + shut.map(row).join('') : '<p class="none">No talks yet. Start one: say what you are thinking about.</p>'}`;
+}
+function msgsHtml() {
+  if (!talkId) return `<div class="intro"><p><b>Think an idea through before you ask for it.</b> Quinn, the factory’s producer, talks it over with you: what the project does already, the ways it could go and what each gives, the questions that matter, and how to cut it into requests.</p>
+      <p>Quinn reads the project’s files to answer, and changes nothing. What you decide is kept, in this talk’s notes and in what Quinn remembers for the next talk. When it is settled, <b>Put it on the list</b>, and intake starts from what you decided.</p></div>`;
+  const t = talkData;
+  if (!t) return '<p class="none">Opening the talk…</p>';
+  const m = t.messages.map((x) => x.who === 'you' && x.text === '*(Put it on the list)*' ? `<p class="msg ask">${esc(String(x.at || '').slice(11))} · you asked Quinn to put it on the list</p>`
+    : `<div class="msg ${x.who === 'you' ? 'you' : 'quinn'}"><span class="label">${x.who === 'you' ? 'You' : 'Quinn'} · ${esc(String(x.at || '').slice(11))}</span><div class="body">${x.who === 'you' ? esc(x.text) : markdown(x.text)}</div></div>`).join('');
+  const busy = t.busy ? `<p class="thinking" role="status"><i class="dot"></i>${t.busy.what === 'list' ? 'Quinn is gathering what this talk has settled…' : 'Quinn is thinking…'} <time data-since="${esc(t.busy.since)}">${elapsed(t.busy.since)}</time></p>` : '';
+  return m + busy + (t.error && !t.busy ? `<p class="said bad" role="status">${esc(t.error)}</p>` : '') + offerHtml(t) + talkSays(talkId);
+}
+function offerHtml(t) {
+  if (!t.proposal || t.busy) return '';
+  const off = sending ? ' disabled' : '', lines = t.proposal;
+  if (!lines.length) return `<div class="offer"><span class="label">Nothing to put on the list yet</span><p>Quinn found nothing settled enough to build. Talk on, then try again.</p><div class="row"><button class="btn" data-talk="forget"${off}>OK</button></div></div>`;
+  const ctx = (name, xs) => (xs && xs.length ? `<b>${name}</b><ul>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  const kept = lines.filter((_, i) => (offerEdits[i] || {}).on !== false).length;
+  return `<div class="offer"><span class="label">Put on the list</span><p>Tick what you want on the To do list, and change the words if you like. What each says under it goes with it to intake.</p>
+    ${lines.map((x, i) => { const e = offerEdits[i] || {};
+      return `<div class="line"><input type="checkbox" data-pick="${i}"${e.on === false ? '' : ' checked'} aria-label="Put this on the list"><textarea data-line="${i}" rows="3" aria-label="The request">${esc(e.text ?? x.text)}</textarea>
+        <div class="ctx">${ctx('Decided', x.decided)}${ctx('Still open', x.open)}${ctx('Set aside', x.aside)}</div></div>`; }).join('')}
+    <div class="row"><button class="btn go" data-talk="add"${kept && !sending ? '' : ' disabled'}>Add ${kept} to the list</button><button class="btn quiet" data-talk="forget"${off}>Not now</button></div></div>`;
+}
+function notesHtml() {
+  if (!talkId || !talkData) return '<p class="empty">The notes of a talk show here: what you decided, what is still open, what was set aside, and what went on the list.</p>';
+  const n = talkData.notes || {}, part = (k, name, none) => `<h3>${name}${(n[k] || []).length ? `<i>${n[k].length}</i>` : ''}</h3>${(n[k] || []).length ? `<ul>${n[k].map((x) => `<li>${inline(x)}</li>`).join('')}</ul>` : `<p class="empty">${none}</p>`}`;
+  return `<span class="label">Notes</span>${n.state ? `<p class="tstate">${esc(n.state)}</p>` : ''}${part('decided', 'Decided', 'Nothing yet: only what you decide goes here.')}${part('open', 'Open', 'Nothing open.')}${part('aside', 'Set aside', 'Nothing set aside.')}${part('listed', 'On the list', 'Nothing put on the list yet.')}
+    <p class="where">Kept in ${esc(talkData.folder)} on the board’s computer${talkData.model ? `, answered by ${esc(talkData.model)}` : ''}.</p>`;
+}
+function sayRow() {
+  const t = talkData, off = sending ? ' disabled' : '', busy = !!(t && t.busy), shut = !!(t && t.closed);
+  if (shut) return `<div class="row"><span class="hint2">This talk is closed.</span><button class="btn" data-talk="reopen"${off}>Open it again</button></div>`;
+  return `<div class="row"><button class="btn solid" data-talk="send"${busy || sending ? ' disabled' : ''}>${busy ? 'Quinn is thinking…' : 'Send'}</button>${
+    talkId && t && t.messages.length ? `<button class="btn" data-talk="list"${busy || sending ? ' disabled' : ''}>Put it on the list</button>` : ''}<span class="hint2 end">${matchMedia('(pointer: coarse)').matches ? '' : 'Enter sends · Shift+Enter for a new line'}</span></div>${talkSays('@say')}`;
+}
+let talkScroll = 0;
+function drawTalk() {
+  if (!talkOn) return;
+  $('talk').dataset.pane = talkPane;
+  const was = document.activeElement, editingName = was && was.id === 'talkname' ? [was.value, was.selectionStart, was.selectionEnd] : null;
+  draw('talkhead', talkHead());
+  if (editingName && $('talkname')) { $('talkname').value = editingName[0]; $('talkname').focus(); $('talkname').setSelectionRange(editingName[1], editingName[2]); }
+  draw('talks', talksHtml());
+  const box = $('msgs'), near = box.scrollHeight - box.scrollTop - box.clientHeight < 80, typing = was && was.dataset && 'line' in was.dataset ? [was.dataset.line, was.selectionStart, was.selectionEnd] : null;
+  const rewritten = draw('msgs', msgsHtml());
+  if (typing) { const el = box.querySelector(`[data-line="${typing[0]}"]`); if (el) { el.focus(); el.setSelectionRange(typing[1], typing[2]); } }
+  const n = talkData ? talkData.messages.length : 0;
+  if (rewritten && (near || n !== talkScroll)) box.scrollTop = box.scrollHeight;
+  talkScroll = n;
+  draw('tnotes', notesHtml());
+  draw('sayrow', sayRow());
+  $('say').disabled = !!(talkData && talkData.closed);
+  for (const el of box.querySelectorAll('time[data-since]')) el.textContent = elapsed(el.dataset.since);
+}
+setInterval(() => { if (talkOn) for (const el of $('msgs').querySelectorAll('time[data-since]')) el.textContent = elapsed(el.dataset.since); }, 1000);
+async function talkDo(what, more, text) {
+  if (sending) return;
+  sending = true; drawTalk();
+  const key = what === 'talk-say' || what === 'talk-new' ? '@say' : talkId || '@say';
+  try {
+    const said2 = await send(what, '', text || '', { talk: talkId || '', ...(more || {}) });
+    said[`@talk:${key}`] = { text: said2, at: Date.now() };
+    if (what === 'talk-new' && lastOut && lastOut.talk) { talkId = lastOut.talk; talkData = null; history.replaceState(null, '', `#talk/${encodeURIComponent(talkId)}`); }
+    if (what === 'talk-say' || what === 'talk-new') { $('say').value = ''; delete drafts['@say']; delete said[`@talk:${key}`]; }
+    if (what === 'talk-add' || what === 'talk-forget') offerEdits = {};
+    if (what === 'talk-rename') renaming = false;
+  } catch (err) { said[`@talk:${key}`] = { bad: true, text: err.message, at: Date.now() + 6000 }; }
+  sending = false;
+  await talkPoll(); drawTalk(); poll();
+}
+function sendSaid() {
+  const text = $('say').value.trim();
+  if (!text) { said['@talk:@say'] = { bad: true, text: 'Say something first.', at: Date.now() }; return drawTalk(); }
+  delete said['@talk:@say'];
+  talkDo(talkId ? 'talk-say' : 'talk-new', null, text);
+}
+on('talk', 'click', (e) => {
+  const p = within(e, '[data-pane]');
+  if (p && p.tagName === 'BUTTON') { talkPane = p.dataset.pane; return drawTalk(); }
+  const o = within(e, '[data-open]');
+  if (o) return openTalk(o.dataset.open);
+  const b = within(e, '[data-talk]');
+  if (!b) return;
+  const what = b.dataset.talk;
+  if (what === 'shut') return closeTalk();
+  if (what === 'new') { openTalk(null); return $('say').focus(); }
+  if (what === 'send') return sendSaid();
+  if (what === 'list') return talkDo('talk-list');
+  if (what === 'rename') { renaming = true; drawTalk(); return $('talkname')?.select(); }
+  if (what === 'rename-cancel') { renaming = false; return drawTalk(); }
+  if (what === 'rename-save') return talkDo('talk-rename', null, ($('talkname')?.value || '').trim());
+  if (what === 'close') return talkDo('talk-close');
+  if (what === 'reopen') return talkDo('talk-open');
+  if (what === 'forget') return talkDo('talk-forget');
+  if (what === 'add') {
+    const lines = (talkData.proposal || []).map((x, i) => ({ ...x, text: ((offerEdits[i] || {}).text ?? x.text).trim(), on: (offerEdits[i] || {}).on !== false })).filter((x) => x.on && x.text);
+    return talkDo('talk-add', { lines: lines.map(({ on, ...x }) => x) });
+  }
+});
+on('talk', 'input', (e) => {
+  if ('line' in e.target.dataset) offerEdits[e.target.dataset.line] = { ...(offerEdits[e.target.dataset.line] || {}), text: e.target.value };
+});
+on('talk', 'change', (e) => {
+  if ('pick' in e.target.dataset) { offerEdits[e.target.dataset.pick] = { ...(offerEdits[e.target.dataset.pick] || {}), on: e.target.checked }; painted.delete('msgs'); drawTalk(); }
+});
+on('talk', 'keydown', (e) => {
+  if (e.target.id === 'say' && e.key === 'Enter' && (e.metaKey || e.ctrlKey || (!e.shiftKey && !matchMedia('(pointer: coarse)').matches))) { e.preventDefault(); sendSaid(); }
+  if (e.target.id === 'talkname' && e.key === 'Enter') { e.preventDefault(); talkDo('talk-rename', null, e.target.value.trim()); }
+  if (e.target.id === 'talkname' && e.key === 'Escape') { e.stopPropagation(); renaming = false; drawTalk(); }
+});
+
+/* ── Lessons: what each step has learnt from what went wrong (serve.py api/lessons, factory.py `relearn`) ──────────── */
+// Each step keeps a few lessons of its own, so each keeps its own eye; what others saw is passed on only as a hint. The
+// person dismisses, keeps or restores one here, and reports a problem found after a merge on that job's card.
+let learntOn = false, learnt = null;
+const reporting = {}, reportPick = {};
+const lessonsKnown = () => !!api && 'lessons' in api;
+const STEP_WORDS = table({ intake: 'Intake', 'spec-writer': 'The spec', builder: 'The builder', 'review-ux': 'Experience review (UX)', 'review-ui': 'Look review (UI)', approver: 'The approver', checks: 'The checks', person: 'You' });
+const stepName = (r) => STEP_WORDS[r] || (String(r).startsWith('review-') ? `${upper(String(r).slice(7))} review` : String(r));
+function lessonsBtn() {
+  if (!lessonsKnown()) return '';
+  const nh = api.lessons.not_helping || 0;
+  return `<button class="btn quiet" id="lessons-btn" data-learnt-open aria-expanded="${learntOn}" title="What each step has learnt from what went wrong">Lessons${nh ? ` <b>· ${esc(nh)} not helping</b>` : ''}</button>`;
+}
+async function learntPoll() {
+  learnt = await pull('api/lessons') ?? learnt;
+}
+async function openLearnt() {
+  if (!lessonsKnown()) return;
+  learntOn = true;
+  $('learnt').classList.add('on'); $('learnt').setAttribute('aria-hidden', 'false');
+  history.replaceState(null, '', '#lessons');
+  drawTools(); drawLearnt();
+  await learntPoll(); drawLearnt();
+  setTimeout(() => $('learnt').querySelector('.shut')?.focus({ preventScroll: true }), 170);
+}
+function closeLearnt() {
+  learntOn = false;
+  $('learnt').classList.remove('on'); $('learnt').setAttribute('aria-hidden', 'true');
+  history.replaceState(null, '', location.pathname + location.search);
+  drawTools();
+  $('lessons-btn')?.focus({ preventScroll: true });
+}
+const nums = (ids) => (ids || []).map((x) => String(x).slice(0, 3)).join(', ');
+function lessonRow(l, off) {
+  const kind = l.not_helping ? 'you' : l.status === 'active' ? 'work' : l.status === 'permanent' ? 'keep' : 'quiet';
+  const state = l.not_helping ? 'Not helping' : { active: 'In use', permanent: 'Permanent', waiting: l.over ? 'Waiting: five in use' : 'Seen, not yet a lesson', retired: 'Retired', dismissed: 'Dismissed' }[l.status] || l.status;
+  const who = (l.from || []).filter(Boolean).map((w) => stepName(w).replace(/^The /, 'the ')).join(', ');
+  const meta = [`<b>${esc(l.label)}</b>`, `seen in ${esc(l.count)} job${l.count === 1 ? '' : 's'}${l.jobs && l.jobs.length ? `: ${esc(nums(l.jobs))}` : ''}`,
+    l.since && (l.status === 'active' || l.status === 'permanent') ? `in use since job ${esc(String(l.since).slice(0, 3))}` : '',
+    l.status === 'retired' && l.times && l.times.length && l.times[l.times.length - 1].to ? `in use from job ${esc(String(l.times[l.times.length - 1].from).slice(0, 3))} to ${esc(String(l.times[l.times.length - 1].to).slice(0, 3))}` : '',
+    l.area === 'all' ? 'any part of the project' : `in ${esc(l.area)}`, who ? `noticed by ${esc(who)}` : ''].filter(Boolean).join(' · ');
+  const act = (verb, words) => `<button class="btn quiet" data-lesson="${verb}" data-role="${esc(l.role)}" data-label="${esc(l.label)}"${off}>${words}</button>`;
+  const acts = l.status === 'active' ? act('keep', 'Make permanent') + act('dismiss', 'Dismiss')
+    : l.status === 'permanent' ? act('dismiss', 'Dismiss')
+    : l.status === 'waiting' ? act('use', 'Use it now') + act('dismiss', 'Dismiss')
+    : act('restore', l.status === 'dismissed' ? 'Restore' : 'Use it again');
+  return `<div class="lesson k-${kind}"><div class="what">${esc(l.text)}</div><span class="state">${esc(state)}</span><div class="meta">${meta}</div>${
+    l.not_helping ? `<p class="why">It came back ${esc(l.recurred)} times while it was in use, so a lesson alone isn’t catching it.</p>` : ''}<div class="acts">${acts}</div></div>`;
+}
+function drawLearnt() {
+  if (!learntOn) return;
+  if (!learnt) return draw('lbody', '<p class="none">Reading what the factory has learnt…</p>');
+  const off = sending ? ' disabled' : '', roles = learnt.roles || {}, order = learnt.roles_order || Object.keys(roles), k = learnt.knobs || {};
+  const every = (keys) => order.flatMap((r) => keys.flatMap((s) => (roles[r] || {})[s] || []));
+  const nh = every(['active', 'permanent']).filter((l) => l.not_helping);
+  let html = `${told('@learnt')}<p>Every time a reviewer sends a build back, the approver stops one, the checks fail, or you report a problem, it is noted with a short name for what went wrong. A step that meets the same thing ${esc(k.active_at || 2)} times in its last ${esc(k.window || 10)} jobs keeps it as a lesson of its own, at most ${esc(k.most || 5)}, and is reminded of each on every job until it hasn’t come back for ${esc(k.fade || 8)} jobs. What reviewers keep sending back becomes the builder’s too, so it is caught earlier. What other steps saw lately is passed on only as a hint, so each step keeps its own eye.</p>`;
+  if (nh.length) html += `<div class="yours lnh"><span class="label">Not helping</span><p>${nh.length === 1 ? 'One lesson keeps' : `${nh.length} lessons keep`} coming back while in use. Dismiss it, or ask for it to become a check the factory runs by itself: talk it through, or put a request on the list.</p></div>${nh.map((l) => lessonRow(l, off)).join('')}`;
+  for (const r of order) {
+    const x = roles[r] || {}, now = [...(x.permanent || []), ...(x.active || [])].filter((l) => !l.not_helping), wait = x.waiting || [];
+    if (!now.length && !wait.length && !(x.retired || []).length && !(x.dismissed || []).length) continue;
+    html += `<h3>${esc(stepName(r))}<small>${esc(x.jobs || 0)} jobs · ${esc((x.active || []).length)} of ${esc(k.most || 5)} in use${(x.permanent || []).length ? ` · ${esc(x.permanent.length)} permanent` : ''}</small></h3>`;
+    html += now.length ? now.map((l) => lessonRow(l, off)).join('') : '<p class="none">Nothing in use: it hasn’t met the same thing twice lately.</p>';
+    if (wait.length) html += fold(`wait:${r}`, `Seen lately, not yet a lesson (${wait.length})`, wait.map((l) => lessonRow(l, off)).join(''));
+  }
+  const hs = (learnt.hints || []).slice(-12).reverse();
+  html += `<h3>Hints passed on lately<small>what one step saw, told to another as something to look at</small></h3>${hs.length ? hs.map((h) => `<div class="hintrow"><span>${esc(String(h.job).slice(0, 3))}</span><span>To <b>${esc(stepName(h.to))}</b>, from ${esc(stepName(h.from).replace(/^The /, 'the '))}, about job ${esc(String(h.about).slice(0, 3))}: ${esc(h.label)}</span>${
+    h.confirmed ? '<span class="ok" title="The step later found the same thing in its own work">found it too</span>' : '<span class="no">not yet</span>'}</div>`).join('') : '<p class="none">None yet: a hint goes to a step when another step saw something in the same part of the project in the last jobs.</p>'}`;
+  const old = every(['retired', 'dismissed']);
+  if (old.length) html += fold('old', `Retired and dismissed (${old.length})`, old.map((l) => lessonRow(l, off)).join(''));
+  draw('lbody', html);
+}
+// what is folded away (the lessons waiting, the history) stays as the person left it while the view is drawn again
+const unfoldedL = new Set();
+const fold = (key, title, body) => `<details data-fold-key="${esc(key)}"${unfoldedL.has(key) ? ' open' : ''}><summary>${esc(title)}</summary>${body}</details>`;
+on('lbody', 'toggle', (e) => { const k = e.target.dataset && e.target.dataset.foldKey; if (k) e.target.open ? unfoldedL.add(k) : unfoldedL.delete(k); }, true);
+on('learnt', 'click', async (e) => {
+  if (within(e, '[data-learnt="shut"]')) return closeLearnt();
+  const b = within(e, '[data-lesson]');
+  if (!b || sending) return;
+  sending = true; drawLearnt();
+  try { said['@learnt'] = { text: await send(`lesson-${b.dataset.lesson}`, '', '', { role: b.dataset.role, label: b.dataset.label }) }; } catch (err) { said['@learnt'] = { bad: true, text: err.message }; }
+  sending = false;
+  await learntPoll(); drawLearnt(); poll();
+});
+// a merged job: the person found something wrong with it afterwards. The step that should have caught it learns it
+function reportHtml(j, off) {
+  if (!reporting[j.id]) return `<div class="driven"><span class="label">Something wrong with it?</span><p>Found a problem after it was merged? Say what it is: the step that should have caught it learns it, from the next job on.</p>
+      <div class="row"><button class="btn" data-report="open"${off}>Report a problem</button></div>${told(j.id)}</div>`;
+  const steps = [['unsure', 'Not sure: every step it passed'], ['intake', 'Intake'], ['spec-writer', 'The spec'], ['builder', 'The builder'],
+    ...(j.reviewers || []).map((r) => [`review-${r}`, stepName(`review-${r}`)]), ['approver', 'The approver']];
+  const labels = (api.lessons.labels || []);
+  return `<div class="driven report"><span class="label">Report a problem</span>
+      <p>The step you name keeps it as a lesson from the next job on. Nothing in the project changes by this: to have it put right, add a request to the To do list too.</p>
+      <label for="report">What went wrong</label><textarea id="report" rows="3" placeholder="What you found, in your own words"${off}></textarea>
+      <label for="report-who">Which step should have caught it?</label><select id="report-who"${off}>${steps.map(([v, w]) => `<option value="${esc(v)}">${esc(w)}</option>`).join('')}</select>
+      <label for="report-label">Is it like one of these?</label><select id="report-label"${off}><option value="">No: something new</option>${labels.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>
+      <div class="row"><button class="btn solid" data-report="send"${off}>Report it</button><button class="btn quiet" data-report="cancel"${off}>Cancel</button></div>${told(j.id)}</div>`;
+}
+async function reportDo(what, id) {
+  if (what === 'open') { reporting[id] = true; delete said[id]; drawActs(); return $('report')?.focus(); }
+  if (what === 'cancel') { delete reporting[id]; delete said[id]; return drawActs(); }
+  if (what !== 'send' || sending) return;
+  const text = (drafts[`@report:${id}`] || '').trim(), pick = reportPick[id] || {};
+  if (!text) { said[id] = { bad: true, text: 'Say what went wrong first.' }; drawActs(); return $('report')?.focus(); }
+  sending = true; drawActs();
+  try { said[id] = { text: await send('report', id, text, { role: pick.who || 'unsure', label: pick.label || '' }) }; delete drafts[`@report:${id}`]; delete reporting[id]; delete reportPick[id]; }
+  catch (err) { said[id] = { bad: true, text: err.message }; }
+  sending = false;
+  await poll();
+}
+
+/* ── every 2 seconds ───────────────────────────────────────────────────────── */
+// the floor: the same jobs drawn as a little crew room. The board is whole without it
+const floorWanted = () => { try { return localStorage.getItem('factory.floor') !== 'off'; } catch { return true; } };
+async function showFloor(on) {
+  document.body.classList.toggle('floor-off', !on);
+  $('floor-toggle').textContent = on ? 'Hide the floor' : 'Show the floor';
+  $('floor-toggle').setAttribute('aria-pressed', String(on));
+  if (!on || floor) return floor && floor.fit();
+  try {
+    floor = (await import('./floor.js')).mount($('floor'), { open: openJob, todo: () => { setFull(false); $('add')?.focus(); }, talk: (id) => openTalk(id) });
+    floor.update(board, api);
+  } catch (e) { console.warn('The floor could not be drawn:', e); document.body.classList.add('no-floor'); }
+}
+on('floor-toggle', 'click', () => {
+  const on = document.body.classList.contains('floor-off');
+  try { localStorage.setItem('factory.floor', on ? 'on' : 'off'); } catch {}
+  showFloor(on);
+});
+// the floor over the whole window, and back (the window only: the browser's own full screen stays the person's).
+// A job opened from there opens over it.
+const full = () => document.body.classList.contains('floor-full');
+function setFull(on) {
+  if (on === full()) return;
+  document.body.classList.toggle('floor-full', on);
+  $('floor-full').textContent = on ? 'Back to the board' : 'Full screen';
+  $('floor-full').setAttribute('aria-pressed', String(on));
+  if (floor) floor.fit();
+}
+on('floor-full', 'click', () => setFull(!full()));
+onEscape(() => { if (full() && !$('reader').classList.contains('on')) setFull(false); }, true);      // first: an open job takes the first Esc
+showFloor(floorWanted());
+
+async function readBoard() {
+  let answer;
+  try { answer = await get('board.json'); } catch { return false; }
+  if (answer.status === 404) { board = { jobs: [] }; boardText = ''; return true; }        // no job has been opened yet
+  if (!answer.ok) return false;
+  const text = await answer.text();
+  if (text !== boardText) try { board = table(JSON.parse(text)); boardText = text; } catch { /* caught mid-write: keep the last good one */ }
+  return true;
+}
+async function poll() {
+  reached = await readBoard().catch(() => false);
+  [machine, api] = [await pull('machine.json'), await pull('api/state')];
+  if (api) wasAway = !!api.away;
+  learnNames();
+  drawState(); drawBoard(); drawActs();
+  if (floor) floor.update(board, api);
+  if (talkOn) { await talkPoll(); drawTalk(); }
+  if (learntOn) { await learntPoll(); drawLearnt(); }
+  if (open && !job(open)) closeJob();
+  if (open && document.visibilityState === 'visible') await refreshReader();
+}
+(async () => {
+  await poll();
+  const asked = decodeURIComponent(location.hash.slice(1));
+  if (asked === 'lessons') await openLearnt();
+  else if (/^talk(\/|$)/.test(asked)) await openTalk(asked === 'talk' ? undefined : asked.slice(5) === 'new' ? null : asked.slice(5));
+  else if (asked && job(asked)) openJob(asked);
+  setInterval(poll, 2000);
+})();
+// a paired device (https): a page kept on the device for when the board's computer can't be reached (sw.js, offline.html)
+if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>

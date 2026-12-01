@@ -1,0 +1,8 @@
+{
+  "name": "factory-floor",
+  "version": "0.1.0",
+  "description": "A software factory for Claude Code: install it into a project, then requests go through intake, a spec, a build, your checks, reviewers and an approver to a merge.",
+  "repository": "https://github.com/PapaTemporal/factory-floor",
+  "keywords": ["factory", "agents", "worktrees", "code-review"],
+  "skills": ["./skills/install"]
+}

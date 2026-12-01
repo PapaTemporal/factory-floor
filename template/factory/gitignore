@@ -1,0 +1,21 @@
+# What the factory is doing stays on this computer; what the factory is (the skill, the agents, the script, the board's page) is in git.
+board.json
+board.tmp
+machine.json
+.*.lock
+jobs/
+runs/
+backlog.md
+.board-share.json
+.board-share.json.tmp
+.board-networks.json
+.board-networks.json.tmp
+.pairing/
+.board-prefs.json
+.board-prefs.json.tmp
+models.json
+estimates.json
+estimates.tmp
+talks/
+lessons/
+__pycache__/

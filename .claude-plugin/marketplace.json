@@ -1,0 +1,6 @@
+{
+  "name": "factory-floor",
+  "owner": { "name": "PapaTemporal" },
+  "description": "The factory-floor software factory, as a Claude Code plugin.",
+  "plugins": [ { "name": "factory-floor", "source": "./", "description": "Installs a software factory into the project you have open.", "category": "productivity" } ]
+}
