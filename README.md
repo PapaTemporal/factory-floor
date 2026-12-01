@@ -102,7 +102,7 @@ It needs the folder `factory/` at the top of the project, and stops if the proje
 | `rebuild` | commands that build the app again after merges, run only when you press the button |
 | `watch` | a model to use only while the plan has it, and under a spending cap |
 
-After changing `name`, `base`, `port` or `rebuild_name`, run `update`: the agents' instructions mention them.
+After changing `name`, `base` or `rebuild_name`, run `update`: the agents' instructions mention them.
 
 ## Where it came from
 

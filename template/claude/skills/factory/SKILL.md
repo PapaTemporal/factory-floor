@@ -137,7 +137,7 @@ It says when one of them isn't used for now and why: that is the script's to dec
 Make sure the board is up, and give the person its link once:
 
 ```bash
-curl -sf -o /dev/null http://127.0.0.1:{{port}}/api/state ||
+curl -sf -o /dev/null "$(python3 "$M/factory/factory.py" url)" ||
   python3 "$M/factory/serve.py"          # in the background
 ```
 

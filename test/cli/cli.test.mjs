@@ -158,3 +158,9 @@ test('nothing of the project it came from is in it', () => {
 test('a port is even, steady, and clear of the default board\'s two', () => {
   for (let i = 0; i < 2000; i++) { const p = portFor(`/x/${i}`); assert.ok(p % 2 === 0 && p >= 8800 && p < 9800 && p === portFor(`/x/${i}`)); }
 });
+
+test('the board\'s address follows config.json, and no instruction has one written into it', () => {
+  const d = repo(); ff(d, 'init'); const c = JSON.parse(rd(d, 'factory/config.json')); c.port = 9000; fs.writeFileSync(path.join(d, 'factory/config.json'), JSON.stringify(c));
+  assert.equal(execFileSync('python3', ['factory/factory.py', 'url'], { cwd: d, encoding: 'utf8' }).trim(), 'http://127.0.0.1:9000/dashboard.html');
+  for (const [f, data] of coreFiles(c)) if (f.startsWith('.claude/')) assert.doesNotMatch(data.toString(), /127\.0\.0\.1:\d/, f);
+});

@@ -50,6 +50,7 @@ a session can do: spawn agents, and talk to the person.
     $F rebuilt                  it has been rebuilt by hand (`rebuild` says so itself)
     $F show                     the board in a few lines
     $F doctor                   whether everything the factory needs is in place, and how to put right what isn't
+    $F url                      the board's address on this computer
     $F --version                this factory's version
 
 What `step` prints, one instruction a line (indented lines under it are the agent's prompt, word for word):
@@ -2867,6 +2868,8 @@ def main(argv: list[str]):
         return print(version() or 'unknown')
     if unsupported():
         stop(unsupported())
+    if cmd == 'url':
+        return print(f"http://127.0.0.1:{CONFIG['port']}/dashboard.html")
     if cmd == 'doctor':
         sys.exit(doctor())
     if CONFIG_ERROR:
