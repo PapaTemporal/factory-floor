@@ -40,6 +40,10 @@
   ],
   "scripts": {
     "test": "node --test test/cli/*.test.mjs test/pages/*.test.mjs && python3 -m unittest discover -s test/py",
-    "test:cli": "node --test test/cli/*.test.mjs"
+    "test:cli": "node --test test/cli/*.test.mjs",
+    "prepublishOnly": "echo 'factory-floor is not published to npm: it is run from its repository with npx' >&2; exit 1"
+  },
+  "publishConfig": {
+    "registry": "https://not-published.invalid/"
   }
 }

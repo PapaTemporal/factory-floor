@@ -169,7 +169,7 @@ test('nothing tells anyone to run the bare name, which npm would look up', () =>
   const files = execFileSync('git', ['-C', HERE, 'ls-files', '-co', '--exclude-standard', 'bin', 'lib', 'template', 'skills', 'README.md'], { encoding: 'utf8' }).trim().split('\n').filter((f) => fs.existsSync(path.join(HERE, f)) && !/vendor\//.test(f));
   for (const f of files) for (const l of rd(HERE, f).split('\n')) if (/(npx|npm (exec|i|install)) (--\S+ )*factory-floor/.test(l)) assert.match(l, /a bare `npx factory-floor`/, `${f}: ${l}`);
   const p = JSON.parse(rd(HERE, 'package.json'));
-  assert.equal(p.private, true, 'npm publish is refused'); assert.equal(p.license, 'GPL-3.0-only');
+  assert.equal(p.private, true); assert.match(p.scripts.prepublishOnly, /exit 1$/); assert.match(p.publishConfig.registry, /\.invalid\//); assert.equal(p.license, 'GPL-3.0-only');
   assert.ok(!p.dependencies && !p.devDependencies && !p.optionalDependencies, 'nothing else comes with it');
   for (const s of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack']) assert.ok(!(s in p.scripts), s);
 });
