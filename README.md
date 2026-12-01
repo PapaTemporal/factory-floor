@@ -55,8 +55,15 @@ python3 factory/serve.py --open         # the board
 ```
 
 While the repository is private, both reach it with your own GitHub sign-in over HTTPS (the system's keychain, or
-`gh auth setup-git`). Where git signs in over SSH, the short form `npx github:PapaTemporal/factory-floor` works too. Add
-`#v0.1.0` at the end of the address for one version.
+`gh auth setup-git`). Where git signs in over SSH, the short form `npx github:PapaTemporal/factory-floor` works too. 
+
+**It isn't on npm, on purpose.** `npx` takes it straight from this repository: it has no dependencies and runs no install
+scripts, so nothing else comes with it. Always give the whole address: a bare `npx factory-floor` would fetch whatever
+someone published under that name. To hold to exactly what you have read, name a commit (a tag can be moved):
+
+```bash
+npx git+https://github.com/PapaTemporal/factory-floor.git#<commit> init
+```
 
 **Needs**: macOS or Linux (Windows: inside WSL), git, Python 3.9+ with nothing installed beside it, Claude Code, and Node 18+
 for the installer only.
@@ -110,8 +117,8 @@ After changing `name`, `base` or `rebuild_name`, run `update`: the agents' instr
 
 The shape of it began with ZazenCodes'
 [software-factory-claude-code-v2](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2)
-(GPL-3.0) and the way [zazencodes/skills](https://github.com/zazencodes/skills) (MIT) is installed: ideas, for which thanks.
-The code and the text here are its own. The floor is drawn with [three.js](https://threejs.org) (MIT, in `vendor/`).
+(GPL-3.0) and the way [zazencodes/skills](https://github.com/zazencodes/skills) (MIT) is installed, for which thanks.
+It has been rewritten throughout since. The floor is drawn with [three.js](https://threejs.org) (MIT, in `vendor/`).
 
 ## Working on it
 
@@ -121,3 +128,9 @@ npm test
 
 `template/` is what goes into a project; `lib/` and `bin/` put it there. Try a change in a throwaway repository with
 `node bin/factory-floor.mjs init <folder>`, and the board with `python3 factory/serve.py --test --port 8790`.
+
+## Licence
+
+[GPL-3.0](LICENSE): use it, change it and share it; what you distribute of it, changed or not, stays under GPL-3.0 with its
+source. Its files in a project (`factory/`, `.claude/agents/factory-*`, `.claude/skills/factory*`) are under it, and
+`factory/LICENSE` goes with them. The factory is a tool that works on your project from outside.

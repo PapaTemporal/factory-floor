@@ -273,8 +273,8 @@ class Loop(Case):
         p.build('001', path='.claude/agents/mine.md', text='x\n')
         self.assertIn('GATE: PASS', p.f('gate', '001'))
         self.assertEqual(p.py('import json, factory as F\nprint(json.dumps([F.matches(f, F.CONFIG["protected"]) for f in '
-                              '("Factory/serve.py", ".Claude/agents/FACTORY-x.md", "src/factory/a.py", ".claude/skills/mine/SKILL.md")]))'),
-                         [True, True, False, False])
+                              '("Factory/serve.py", ".claude/\u017fkills/factory/SKILL.md", ".Claude/agents/FACTORY-x.md", "src/factory/a.py", ".claude/skills/mine/SKILL.md")]))'),
+                         [True, True, True, False, False])
 
     def test_no_config_at_all(self):
         p = self.started({})

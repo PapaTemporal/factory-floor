@@ -164,3 +164,16 @@ test('the board\'s address follows config.json, and no instruction has one writt
   assert.equal(execFileSync('python3', ['factory/factory.py', 'url'], { cwd: d, encoding: 'utf8' }).trim(), 'http://127.0.0.1:9000/dashboard.html');
   for (const [f, data] of coreFiles(c)) if (f.startsWith('.claude/')) assert.doesNotMatch(data.toString(), /127\.0\.0\.1:\d/, f);
 });
+
+test('nothing tells anyone to run the bare name, which npm would look up', () => {
+  const files = execFileSync('git', ['-C', HERE, 'ls-files', '-co', '--exclude-standard', 'bin', 'lib', 'template', 'skills', 'README.md'], { encoding: 'utf8' }).trim().split('\n').filter((f) => fs.existsSync(path.join(HERE, f)) && !/vendor\//.test(f));
+  for (const f of files) for (const l of rd(HERE, f).split('\n')) if (/(npx|npm (exec|i|install)) (--\S+ )*factory-floor/.test(l)) assert.match(l, /a bare `npx factory-floor`/, `${f}: ${l}`);
+  const p = JSON.parse(rd(HERE, 'package.json'));
+  assert.equal(p.private, true, 'npm publish is refused'); assert.equal(p.license, 'GPL-3.0-only');
+  assert.ok(!p.dependencies && !p.devDependencies && !p.optionalDependencies, 'nothing else comes with it');
+  for (const s of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack']) assert.ok(!(s in p.scripts), s);
+});
+
+test('the licence goes with the files', () => {
+  const d = repo(); ff(d, 'init'); assert.match(rd(d, 'factory/LICENSE'), /GNU GENERAL PUBLIC LICENSE\s+Version 3/); assert.match(rd(d, 'factory/NOTICE'), /ZazenCodes/); assert.equal(rd(HERE, 'LICENSE'), rd(d, 'factory/LICENSE'));
+});

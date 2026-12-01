@@ -77,6 +77,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1836,9 +1837,14 @@ def changed_files(where: Path, span: str, *more: str, check: bool = False) -> li
     return [f for f in git(where, 'diff', '--name-only', '-z', *more, span, check=check).stdout.split('\0') if f]
 
 
+def spelled(name: str) -> str:
+    """A file's name as such a disk compares it: no capitals, an accent one way, an old long s an s."""
+    return unicodedata.normalize('NFC', unicodedata.normalize('NFD', name).casefold())
+
+
 def matches(f: str, globs: list[str]) -> bool:
-    """A file under any of config.json's patterns, whatever its case (a file system may not tell cases apart)."""
-    return any(fnmatch.fnmatchcase(f.lower(), g.lower()) for g in globs)
+    """A file under any of config.json's patterns, compared as a disk that doesn't tell capitals or accents apart does."""
+    return any(fnmatch.fnmatchcase(spelled(f), spelled(g)) for g in globs)
 
 
 def is_code(f: str) -> bool:

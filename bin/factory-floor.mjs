@@ -2,24 +2,26 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { init, update, remove, projectRoot, readManifest, readConfig, Stop, VERSION } from '../lib/install.mjs';
+import { init, update, remove, projectRoot, readManifest, readConfig, RUN, Stop, VERSION } from '../lib/install.mjs';
 
-const HELP = `factory-floor ${VERSION}: a software factory for Claude Code
+const HELP = `factory-floor ${VERSION}: a software factory for Claude Code (GPL-3.0)
 
-  factory-floor init [folder]      put the factory into a project (a git repository)
-      --name <name>                what the project is called (its folder's name unless said)
-      --base <branch>              the branch everything merges into (found unless said)
-      --port <number>              the board's port (the project's own unless said)
-  factory-floor update [folder]    bring it up to date; a file the project changed is never written over
-  factory-floor doctor [folder]    see whether everything it needs is there
-  factory-floor board [folder]     open the board
-  factory-floor remove [folder]    take it out; your settings and every job's files stay
+  ${RUN} <command> [folder]
+
+  init        put the factory into a project (a git repository)
+                --name <name>     what the project is called (its folder's name unless said)
+                --base <branch>   the branch everything merges into (found unless said)
+                --port <number>   the board's port (the project's own unless said)
+  update      bring it up to date; a file the project changed is never written over
+  doctor      see whether everything it needs is there
+  board       open the board
+  remove      take it out; your settings and every job's files stay
 
   --dry-run    say what would happen and write nothing (init, update, remove)
   --version    --help
 `;
 const py = (root, script, ...args) => spawnSync('python3', [path.join(root, 'factory', script), ...args], { cwd: root, stdio: 'inherit' }).status ?? 1;
-const installed = (dir) => { const root = projectRoot(dir); if (!readManifest(root)) throw new Stop('The factory isn\'t installed here. "factory-floor init" puts it in.'); return root; };
+const installed = (dir) => { const root = projectRoot(dir); if (!readManifest(root)) throw new Stop(`The factory isn't installed here. To put it in:  ${RUN} init`); return root; };
 const list = (title, l) => { if (l.length) console.log(`${title}\n${l.map((x) => `  ${x}`).join('\n')}`); };
 
 function main() {

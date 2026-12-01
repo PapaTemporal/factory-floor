@@ -1,2 +1,12 @@
-factory-floor includes three.js (template/factory/vendor/three.module.min.js), copyright its authors, MIT licence:
+factory-floor
+Copyright (C) 2026 PapaTemporal
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License,
+version 3, as published by the Free Software Foundation. It comes with no warranty. The licence is in LICENSE.
+
+It began, in November 2026, from the design of software-factory-claude-code-v2 by ZazenCodes (Alexander Galea), GPL-3.0:
+https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2
+It has been changed throughout since, and is released under the same licence for that reason.
+
+It includes three.js (template/factory/vendor/three.module.min.js), copyright its authors, MIT licence:
 see template/factory/vendor/three.LICENSE.
