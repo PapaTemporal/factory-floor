@@ -27,13 +27,13 @@ branch in its own worktree. You watch it on a board, and it comes to you only wh
 In the project (a git repository with at least one commit):
 
 ```bash
-npx github:PapaTemporal/factory-floor init
+npx git+https://github.com/PapaTemporal/factory-floor.git init
 ```
 
 Or as a Claude Code plugin, then ask Claude to install the factory:
 
 ```
-/plugin marketplace add PapaTemporal/factory-floor
+/plugin marketplace add https://github.com/PapaTemporal/factory-floor.git
 /plugin install factory-floor@factory-floor
 ```
 
@@ -54,16 +54,18 @@ python3 factory/serve.py --open         # the board
 /factory add a button that prints the list
 ```
 
-While the repository is private, `npx` and `/plugin` reach it with your own GitHub sign-in (SSH, or `gh auth setup-git`).
+While the repository is private, both reach it with your own GitHub sign-in over HTTPS (the system's keychain, or
+`gh auth setup-git`). Where git signs in over SSH, the short form `npx github:PapaTemporal/factory-floor` works too. Add
+`#v0.1.0` at the end of the address for one version.
 
 **Needs**: macOS or Linux (Windows: inside WSL), git, Python 3.9+ with nothing installed beside it, Claude Code, and Node 18+
 for the installer only.
 
 | | |
 |---|---|
-| `npx github:PapaTemporal/factory-floor update` | bring it up to date; a file you changed is never written over |
-| `npx github:PapaTemporal/factory-floor doctor` | see whether everything it needs is there |
-| `npx github:PapaTemporal/factory-floor remove` | take it out; your settings and every job's files stay |
+| `npx git+https://github.com/PapaTemporal/factory-floor.git update` | bring it up to date; a file you changed is never written over |
+| `npx git+https://github.com/PapaTemporal/factory-floor.git doctor` | see whether everything it needs is there |
+| `npx git+https://github.com/PapaTemporal/factory-floor.git remove` | take it out; your settings and every job's files stay |
 
 ## What it puts in a project
 
