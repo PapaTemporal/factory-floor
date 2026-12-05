@@ -446,6 +446,57 @@ class Loop(Case):
         self.assertEqual(p.git('status', '--porcelain'), '')
 
 
+class Sessions(Case):
+    """A session that just ended with its job still on the line is started again; a builder waits for its checks."""
+
+    def test_a_builder_is_told_to_stay_and_await_waits(self):
+        p = self.started()
+        p.open()
+        p.intake('001')
+        out = p.spec('001')
+        self.assertIn('stay: never end your turn to wait for a command in the background', out)
+        self.assertIn('await <pid>', out)
+        pid = subprocess.run(['sh', '-c', 'sleep 2 >/dev/null 2>&1 & echo $!'], capture_output=True, text=True).stdout.strip()
+        t = time.time()                                       # not this test's child: a builder's background command isn't the builder's
+        self.assertIn(f'{pid} ended', p.f('await', pid))
+        self.assertGreater(time.time() - t, 1)
+        self.assertIn('a number', p.f('await', 'x', ok=False))
+
+    def test_a_number_given_to_another_process_is_not_the_session(self):
+        out = self.project().py('''
+            import json, os, time, serve
+            now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+            long_ago = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 86400))
+            print(json.dumps([serve.same_process({'pid': os.getpid(), 'started': now}),
+                              serve.same_process({'pid': os.getpid(), 'started': long_ago}),
+                              serve.same_process({'pid': 'nope', 'started': now})]))''')
+        self.assertEqual(out, [True, False, True])
+
+    def test_a_session_that_ended_is_started_again_then_left_for_a_person(self):
+        p = self.started()
+        p.open()
+        id = p.job('001')['id']
+        runs = p.dir / 'factory' / 'runs'
+        runs.mkdir(exist_ok=True)
+        ended = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 120))
+
+        def run(name, left=None):
+            (runs / f'{name}.log').write_text('the session said nothing\n')
+            rec = {'job': id, 'what': 'pickup', 'pid': 1, 'started': ended, 'ended': ended, 'code': 0, 'log': f'runs/{name}.log'}
+            (runs / f'{name}.json').write_text(json.dumps({**rec, **({'left': left} if left else {})}))
+        with open(p.dir / 'factory' / 'board.json') as f:
+            b = json.load(f)
+        b['jobs'][0]['updated'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 600))
+        (p.dir / 'factory' / 'board.json').write_text(json.dumps(b))
+        run('20260101-000001-pickup')
+        self.assertEqual(p.py('import json, serve\nprint(json.dumps(serve.left()))'), {id: 0})
+        p.py(f'import json, serve\nserve.leave_mark({id!r})\nprint(json.dumps(serve.mark(serve.F.job(serve.F.read(), {id!r}))))')
+        run('20260101-000002-pickup')
+        self.assertEqual(p.py('import json, serve\nprint(json.dumps(serve.left()))'), {id: 1})
+        (runs / '20260101-000002-pickup.log').write_text("You've hit your limit · resets 3pm\n")
+        self.assertEqual(p.py('import json, serve\nprint(json.dumps(serve.left()))'), {}, 'the usage limit is not this rule')
+
+
 class ByHand(Case):
     def test_land(self):
         p = self.started({'base': 'trunk', 'rebuild': ['touch built'], 'rebuild_name': 'The site', 'app_paths': ['src/']}, base='trunk')

@@ -43,6 +43,7 @@ a session can do: spawn agents, and talk to the person.
     $F machine [--again]        how many jobs and heavy commands at once (measured once, kept in machine.json)
     $F heavy <command …>        run a compile or a whole suite when this computer has room for one
     $F checks [--full]          a builder's own run of factory/checks.sh, from its worktree; nothing is recorded
+    $F await <pid>              wait, up to nine minutes, for a background command to end (say it again if it hasn't)
     $F turn <who> / give <who>  the merge turn (step takes and gives it for jobs; `rebuild` for a rebuild)
     $F rebuild                  run config.json's `rebuild` commands, if it has any, when no job is merging
     $F land <branch> [--keep]   a change made by hand, onto the base branch the way a job goes: waits for the merge turn,
@@ -820,7 +821,7 @@ def history() -> dict:
         kind = re.sub(r'round-\d+/review-[\w-]+', 'review', w.group(1))
         if kind == 'build':
             lines = first.strip().splitlines()
-            why = next((l.strip() for l in lines[7:] if not l.strip().startswith(('left:', 'labels:', 'lessons:', 'hints:'))), '')
+            why = next((l.strip() for l in lines[7:] if not l.strip().startswith(('left:', 'stay:', 'labels:', 'lessons:', 'hints:'))), '')
             kind = 'build-first' if not why else 'build-catchup' if re.match(r'\S+ has moved\.', why) else 'build-again'
         steps.setdefault((kind, sizes.get(m.group(1), 'standard')), []).append(max(0.1, _mins(began, max(ts))))
     gate: dict = {}
@@ -2009,6 +2010,10 @@ class Step:
                  f'you reply, through the shell if your run has no Write tool)']
         if station == 'builder' and left(self.tree):
             lines.append(left(self.tree))                         # the eighth line: what it finds first
+        if station == 'builder':
+            lines.append(f'stay: never end your turn to wait for a command in the background: your session may close and stop it, and '
+                         f'nobody wakes you. Put its process id to `{SELF} await <pid>` in the foreground (Bash timeout 600000), '
+                         f'again until it says ended; end your turn only when build.md says READY or BLOCKED')
         lines += teach(station, j, self.b)                        # labels:, lessons:, hints: what the factory learnt
         return '\n'.join('    ' + l for l in lines + ([more] if more else []))
 
@@ -2885,6 +2890,19 @@ def main(argv: list[str]):
         print(json.dumps(machine('--again' in a), indent=2))
     elif cmd == 'heavy':
         sys.exit(heavy(a[1:] if a[:1] == ['--'] else a))
+    elif cmd == 'await':
+        need(1, '<pid>')
+        if not a[0].isdigit() or int(a[0]) < 2:
+            stop('await: the process id of a command, a number')
+        for _ in range(270):
+            try:
+                os.kill(int(a[0]), 0)
+            except ProcessLookupError:
+                sys.exit(print(f'{a[0]} ended'))
+            except PermissionError:
+                pass
+            time.sleep(2)
+        print(f'{a[0]} is still running: wait again')
     elif cmd == 'checks':
         top = Path(git(Path.cwd(), 'rev-parse', '--show-toplevel').stdout.strip())
         r = run_checks(top, '--full' in a)

@@ -332,8 +332,22 @@ def working(run: dict) -> bool:
     except (ProcessLookupError, KeyError, TypeError, ValueError):
         return False
     except OSError:
-        return True
-    return True
+        pass
+    return same_process(run)
+
+
+def same_process(run: dict) -> bool:
+    """Whether the process with a run's number is the run's own. After the computer has been off numbers are given out
+    again, and a run whose number is now something else's would look at work for ever, its job never picked up. The
+    run's own process began when its record was written; another's began later. `ps -o lstart=` says when, the same way
+    on macOS and Linux in the C locale."""
+    try:
+        began = subprocess.run(['ps', '-o', 'lstart=', '-p', str(int(run['pid']))], capture_output=True, text=True, timeout=5,
+                               env={'LC_ALL': 'C', 'PATH': '/bin:/usr/bin'}).stdout.strip()
+        at = time.mktime(time.strptime(' '.join(began.split()), '%a %b %d %H:%M:%S %Y'))
+        return at <= calendar.timegm(time.strptime(str(run['started'])[:19], '%Y-%m-%dT%H:%M:%S')) + 60
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, OverflowError):
+        return True                                           # it can't be told: taken as its own
 
 
 def back(words: str):
@@ -372,7 +386,7 @@ def _runs() -> list[dict]:
             f.write_text(json.dumps(run))
             if run.get('job') == 'new' and run.get('request'):
                 back(run['request'])
-        out.append({**{k: run.get(k) for k in ('job', 'what', 'started', 'ended', 'code', 'log', 'words')}, 'working': working(run)})
+        out.append({**{k: run.get(k) for k in ('job', 'what', 'started', 'ended', 'code', 'log', 'words', 'left')}, 'working': working(run)})
     return out
 
 
@@ -708,6 +722,63 @@ def cut() -> dict[str, int]:
     return out
 
 
+# ── a session that ended with its job still on the line ─────────────────────────────────────────────────────
+LEFT, LEFT_AFTER = 2, 60                                      # this many times in a row at one step: it waits for the person
+
+
+def mark(j: dict) -> str:
+    """Where a job is on the line: a session that moved it on leaves another mark than the one before."""
+    return f"{j.get('stage')} {j.get('round')}"
+
+
+def left() -> dict[str, int]:
+    """The jobs on the line whose last session simply ended, for any reason but the usage limit (`stopped`) and the
+    ceiling (`cut`), and how many sessions before it were started again at the same step. Such a job goes on by itself
+    (`feed`): a builder that ended its turn to wait for checks it had put in the background left its session with
+    nothing it knew of still out, and the session closed under it. Not a job that moved or had an agent at work since
+    (carried on from a terminal)."""
+    mine: dict[str, list] = {}
+    for r in runs():
+        if r.get('job') and r['job'] != 'new':
+            mine.setdefault(r['job'], []).append(r)           # runs() is oldest first
+    out, now = {}, time.time()
+    for j in F.read().get('jobs', []):
+        rs = mine.get(j['id']) or []
+        if j.get('stage') not in F.RUNNING or j.get('paused') or not rs or any(r['working'] for r in rs):
+            continue
+        last = rs[-1]
+        try:
+            if now - calendar.timegm(time.strptime(str(last['ended'])[:19], '%Y-%m-%dT%H:%M:%S')) < LEFT_AFTER:
+                continue
+            if CUT.search(tail(last)) or HIT.search(tail(last, 600)):
+                continue
+            if str(j.get('updated') or '') > str(last['ended']) or any(not a['done'] and a['last'] > last['ended'] for a in F.doing(j['id'])):
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        n = 0
+        for r in reversed(rs[:-1]):
+            if r.get('left') != mark(j):
+                break
+            n += 1
+        out[j['id']] = n
+    return out
+
+
+def leave_mark(id: str):
+    """On the record of a job's last session: where the job was when it was started again."""
+    j = next(x for x in F.read()['jobs'] if x['id'] == id)
+    with kept:
+        for f in sorted(RUNS.glob('*.json'), reverse=True)[:60]:
+            try:
+                r = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if r.get('job') == id:
+                f.write_text(json.dumps({**r, 'left': mark(j)}))
+                return
+
+
 # ── its own code, changed on the base branch ─────────────────────────────────────────────────────────────────
 OWN = [Path(__file__).resolve(), Path(F.__file__).resolve(), Path(P.__file__).resolve(), Path(T.__file__).resolve(), F.HOME / 'config.json']
 stamp = lambda: tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in OWN)
@@ -791,6 +862,18 @@ def feed():
                         continue
                     if session(id, 'pickup', f'resume {id}'):
                         print(f'{F.now()}  {id}: its agent was stopped at the session ceiling, still at work: going on from its files', flush=True)
+                for id, n in left().items():                  # a session that ended with its job still on the line
+                    if busy(id):
+                        continue
+                    if n >= LEFT:
+                        if (id, 'left', n) not in _told:
+                            _told.add((id, 'left', n))
+                            print(f'{F.now()}  {id}: its session ended {n + 1} times at the same step: left for a person', flush=True)
+                            tell(f"{id[:3]}'s session has ended {n + 1} times at the same step: Pick it up on the board when you want it to go on.")
+                        continue
+                    leave_mark(id)
+                    if session(id, 'pickup', f'resume {id}'):
+                        print(f'{F.now()}  {id}: its session ended with the job still on the line: going on from its files', flush=True)
                 if F.held(F.read()):
                     r = room()
                     for id in F.release(room=max(0, r['of'] - r['running'])):

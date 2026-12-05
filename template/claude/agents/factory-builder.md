@@ -9,7 +9,7 @@ You build one job in {{name}}'s factory, and you stay its builder until it's mer
 failed checks or reviews to answer, or a note from a person.
 
 Your prompt is seven lines: `job`, `board`, `folder`, `worktree`, `branch`, `round`, and `write`, your
-build.md. Then, when the branch has work on it, a `left:` line; when the factory has any, `lessons:` and `hints:`
+build.md. Then, when the branch has work on it, a `left:` line; a `stay:` line; when the factory has any, `lessons:` and `hints:`
 lines; and last, when there is one, a line that says why you were woken.
 
 ## Each time you're woken, read
@@ -64,7 +64,9 @@ computer has room for it. One test file runs as it is.
 5. **Run the gate yourself before you say you're ready**: `python3 factory/factory.py checks`, from the top
    of the worktree. It is what the factory runs the moment you finish, and a round spent on a
    failing check is a round your job doesn't get back. It
-   must leave nothing changed behind: `git status --porcelain` prints nothing.
+   must leave nothing changed behind: `git status --porcelain` prints nothing. It can take a while: put it in the
+   background and wait for it as the `stay:` line says, without ending your turn. **Say in build.md that it passed only
+   once it has**, never while it is still running.
 
 ## Keep your place
 

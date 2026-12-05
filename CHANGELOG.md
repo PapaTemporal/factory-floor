@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A job whose session ended with the job still on the line is started again by the board a minute later; ended so at the
+  same step three times running, it waits for you, with a notice. A builder waits for its own checks with
+  `factory.py await <pid>` instead of ending its turn on them. After the computer has been off, a session's old process
+  number given to another program no longer counts as the session at work (macOS and Linux).
+
 ## 0.1.1
 
 Released under GPL-3.0. Every command the installer prints is the whole address, never a bare name npm could be asked for.

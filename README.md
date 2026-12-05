@@ -21,6 +21,8 @@ branch in its own worktree. You watch it on a board, and it comes to you only wh
 - **Talk first.** Think an idea through with Quinn, the producer, who can read the project and change nothing, then put it
   on the list.
 - **The floor.** The same jobs as a small backstage office, under the board.
+- **Nothing sits waiting on a session that quietly ended.** A job whose session stopped (a closed laptop, a builder that
+  ended its turn) is started again by the board a minute later; at the same step three times running, it waits for you.
 
 ## Install
 

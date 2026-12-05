@@ -188,6 +188,9 @@ computer has room. So a session started from the board never takes from the list
 - **Don't rebuild.** It could close under whoever is using it; the board offers the rebuild.
 - Step 0 as always, except the board: it is up, it started you.
 - A background command or an agent still out is not the end: wait for it, step the job, go on.
+- **An agent that came back saying it waits for something of its own has come back**: `F step <id> <station>` at once, and
+  do what that prints (it is sent on). Don't end your turn on it: nothing of yours is out then, and the session closes with
+  the job half done.
 
 ## The right model, and how hard it thinks
 
