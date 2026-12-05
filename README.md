@@ -59,8 +59,8 @@ python3 factory/serve.py --open         # the board
 /factory add a button that prints the list
 ```
 
-While the repository is private, both reach it with your own GitHub sign-in over HTTPS (the system's keychain, or
-`gh auth setup-git`). Where git signs in over SSH, the short form `npx github:PapaTemporal/factory-floor` works too. 
+The repository is public, so both work without signing in to GitHub. The short form
+`npx github:PapaTemporal/factory-floor` works too where git reaches GitHub over SSH. 
 
 **It isn't on npm, on purpose.** `npx` takes it straight from this repository: it has no dependencies and runs no install
 scripts, so nothing else comes with it. Always give the whole address: a bare `npx factory-floor` would fetch whatever
