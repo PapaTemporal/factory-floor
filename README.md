@@ -17,7 +17,7 @@ branch in its own worktree. You watch it on a board, and it comes to you only wh
 - **`main` only ever moves by fast-forward**, one job at a time, after the whole suite has passed on exactly what merges.
   Nothing is pushed.
 - **It learns.** What reviewers send back, and what they miss, becomes a short lesson for whoever should have caught it,
-  until it stops happening. How long jobs took becomes the estimate for the next.
+  until it stops happening. How long jobs took becomes the estimate for the next, and the checks under way count down.
 - **Talk first.** Think an idea through with Quinn, the producer, who can read the project and change nothing, then put it
   on the list.
 - **Quinn stands in for you.** When intake has questions, Quinn answers them from what you've said before, only where your

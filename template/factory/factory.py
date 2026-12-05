@@ -833,8 +833,8 @@ def history() -> dict:
         s = re.search(r'in (\d+) s', f.read_text(errors='replace'))
         if s:
             gate.setdefault(sizes.get(f.parent.parent.name, 'standard'), []).append(int(s.group(1)) / 60)
-    full = []                                                 # the whole suite, before a merge
-    for f in sorted((HOME / 'jobs').glob('*/round-*/merge-checks.md'), key=lambda f: f.stat().st_mtime)[-12:]:
+    full = []                                                 # the whole suite before a merge: the newest runs only, so checks made faster are followed
+    for f in sorted((HOME / 'jobs').glob('*/round-*/merge-checks.md'), key=lambda f: f.stat().st_mtime)[-FULL_RUNS:]:
         s = re.search(r'in (\d+) s', f.read_text(errors='replace'))
         if s:
             full.append(int(s.group(1)) / 60)
@@ -858,10 +858,16 @@ def _median(xs: list[float]) -> float:
     return xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2
 
 
+FULL_RUNS = 10                                                # the last checks before a merge: timed by the newest this many
+
+
 def _rest(kind: str, size: str, gone: float) -> tuple[float, bool]:
     """What is left of a step already `gone` minutes in: the middle of how long the runs that went past that took,
     less what's gone. Past every one before: a quarter as long again, and it says so."""
-    xs = _typical(kind, size)
+    return _left_of(_typical(kind, size), gone)
+
+
+def _left_of(xs: list[float], gone: float) -> tuple[float, bool]:
     longer = [x for x in xs if x > gone]
     if longer:
         return max(1.0, _median(longer) - gone), False
@@ -872,6 +878,35 @@ def _branch(j: dict) -> tuple[str, str]:
     head = git(MAIN, 'rev-parse', '--verify', '-q', j.get('branch') or f"factory/{j['id']}", check=False).stdout.strip()
     base = git(MAIN, 'rev-parse', BASE, check=False).stdout.strip()
     return head, base
+
+
+def _files(j: dict) -> list[str]:
+    """What the job's branch changes, against the base branch."""
+    head, base = _branch(j)
+    if not head:
+        return []
+    key = ('files', head, base)
+    if key not in _git_seen:
+        if len(_git_seen) > 400:
+            _git_seen.clear()
+        _git_seen[key] = git(MAIN, 'diff', '--name-only', f'{base}...{head}', check=False).stdout.split()
+    return _git_seen[key]
+
+
+def _full_left(j: dict, b: dict) -> tuple[float, bool]:
+    """What is left of the last checks of the job that has the merge turn: counted down from when they started
+    (`merge_gate.started`; before that was kept, from when it took the turn)."""
+    g, t = j.get('merge_gate') or {}, b.get('turn') or {}
+    since = g.get('started') if g.get('started') and not g.get('verdict') else t.get('since') if t.get('job') == j['id'] else None
+    gone = max(0.0, (time.time() - stamp(since[:19] + 'Z')) / 60) if since else 0.0
+    return _left_of([max(x, _checks_min(j, False)) for x in history()['full']] or [_checks_min(j, True)], gone)
+
+
+def _meets(j: dict, ahead: dict | None) -> list[str]:
+    """The code files a job that merges first changes that this job changes too: its builder will catch up after it."""
+    if not ahead or ahead['id'] == j['id']:
+        return []
+    return sorted(set(f for f in _files(j) if is_code(f)) & set(_files(ahead)))
 
 
 def _behind(j: dict) -> bool:
@@ -969,14 +1004,34 @@ def eta(j: dict, b: dict, live: list[dict], stopped_until: float | None, idle: b
             agent_step('decision', size)
         elif stage == 'merge':
             turn = (b.get('turn') or {}).get('job')
+            ahead = next((x for x in b.get('jobs', []) if x['id'] == turn), None) if turn and turn != j['id'] else None
             if turn and turn != j['id']:
-                ahead = next((x for x in b.get('jobs', []) if x['id'] == turn), None)
-                step('turn', _checks_min(ahead, True) if ahead else 5.0)
+                if ahead:                                     # the job merging first: what is left of its last checks
+                    rest, _ = _full_left(ahead, b)
+                    step('turn', rest + (_median(_typical('build-catchup', ahead.get('size') or 'standard')) if ahead.get('reviewed') and _behind(ahead) else 0))
+                else:
+                    step('turn', 5.0)                         # a change made by hand: a few minutes
+            meets = _meets(j, ahead) if ahead else []
+            if meets and not (j.get('reviewed') and at_now()):
+                step('build-catchup', _median(_typical('build-catchup', size)))
+                why.append(f"It catches up with what {ahead['id'][:3]} merges first: both change "
+                           + (meets[0] if len(meets) == 1 else f'{len(meets)} of the same code files') + '.')
             if j.get('reviewed') and at_now():
                 agent_step('build-catchup', size)
-            todo = ['merge']
+                todo = ['merge']
+            elif turn == j['id']:                             # its own last checks are running: counted down
+                rest, past = _full_left(j, b)
+                over |= past
+                step('full', rest)
+                todo = []
+            else:
+                todo = ['merge']
+            if meets:
+                todo = ['full'] if todo else []
     for kind in todo:
-        if kind == 'merge':
+        if kind == 'full':
+            step('full', _checks_min(j, True))
+        elif kind == 'merge':
             if _behind(j) and not (stage == 'merge' and j.get('reviewed') and at_now()):
                 step('build-catchup', _median(_typical('build-catchup', size)))
             step('full', _checks_min(j, True))
@@ -1937,6 +1992,9 @@ def gate(id: str, full: bool) -> int:
     protected = [f for f in changed if matches(f, CONFIG['protected'])]
     marks = unsettled(w, changed)
     wip = checkpoints(w)
+    if full:                                                  # the board counts them down from here
+        with board() as b:
+            job(b, id)['merge_gate'] = {'started': now()}
     began = time.monotonic()
     r = run_checks(w, full)
     secs = int(time.monotonic() - began)
@@ -1964,7 +2022,7 @@ def gate(id: str, full: bool) -> int:
     with board() as b:
         j = job(b, id)
         if full:
-            j['merge_gate'] = {'commit': commit, 'verdict': verdict}
+            j['merge_gate'] = {'commit': commit, 'verdict': verdict, 'started': (j.get('merge_gate') or {}).get('started')}
         elif j['rounds']:
             j['rounds'][-1]['gate'] = verdict
         j['updated'] = now()

@@ -599,6 +599,39 @@ class StandIn(Case):
         self.assertEqual(out['said'], [])
 
 
+class Estimates(Case):
+    """The last checks before a merge count down from when they started, timed by the newest runs; a job behind one that
+    changes the same code files has its catch-up counted ahead."""
+
+    def test_the_last_checks_count_down_and_a_catch_up_is_seen_coming(self):
+        p = self.started()
+        for n, secs in enumerate([3000] * 12 + [600] * 10):     # checks made faster: only the newest ten count
+            d = p.dir / 'factory' / 'jobs' / f'old-{n:02d}' / 'round-1'
+            d.mkdir(parents=True)
+            (d / 'merge-checks.md').write_text(f'GATE: PASS\n\n## Summary\n- passed, in {secs} s\n')
+            os.utime(d / 'merge-checks.md', (1000 + n, 1000 + n))
+        p.open('first')
+        p.to_merge('001')
+        p.open('second')
+        p.to_merge('002')
+        b = p.board()
+        self.assertEqual(b['turn']['job'], p.job('001')['id'])
+        started = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 4 * 60))
+        b['jobs'][0]['merge_gate'] = {'started': started}           # its last checks began four minutes ago
+        (p.dir / 'factory' / 'board.json').write_text(json.dumps(b))
+        e = p.py('''
+            import json, factory as F
+            b = F.read()
+            print(json.dumps({j['id'][:3]: F.eta(j, b, [], None, False) for j in b['jobs']}))''')
+        first, second = e['001'], e['002']
+        self.assertEqual(first['left'][0][0], 'The last checks, then the merge')
+        self.assertAlmostEqual(first['left'][0][1], 6, delta=0.6, msg='ten minutes, four of them gone')
+        steps = [k for k, _ in second['left']]
+        self.assertEqual(steps[:3], ['Another job merges first', 'The builder catches up with main', 'The last checks, then the merge'], steps)
+        self.assertAlmostEqual(second['left'][0][1], 6, delta=0.6, msg='the job ahead, counted down too')
+        self.assertTrue(any('catches up with what 001 merges first' in w and 'src/app.py' in w for w in second['why']), second['why'])
+
+
 class ByHand(Case):
     def test_land(self):
         p = self.started({'base': 'trunk', 'rebuild': ['touch built'], 'rebuild_name': 'The site', 'app_paths': ['src/']}, base='trunk')

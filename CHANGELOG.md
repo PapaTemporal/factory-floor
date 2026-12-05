@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The board's time for the last checks before a merge counts down from when they started, for the job that has the
+  merge turn and for those behind it, and is taken from the newest ten such runs, so checks made faster are followed. A
+  job behind one that changes the same code files has its builder's catch-up counted ahead, and says so.
 - Quinn stands in for the person on intake's questions: where their own earlier words (answers on the board, talks,
   decisions the project's records name as theirs) settle every question, Quinn answers for them and the job goes on,
   to be checked under *Quinn for you* (*That's right*, or their own answer: before the build it goes back to intake);
