@@ -20,6 +20,9 @@ branch in its own worktree. You watch it on a board, and it comes to you only wh
   until it stops happening. How long jobs took becomes the estimate for the next.
 - **Talk first.** Think an idea through with Quinn, the producer, who can read the project and change nothing, then put it
   on the list.
+- **Quinn stands in for you.** When intake has questions, Quinn answers them from what you've said before, only where your
+  own words settle them; otherwise it waits for you with Quinn's suggestion ready to send. You check what Quinn answered,
+  and what you answer, agree to or overrule is how it learns. Spending, deleting, permissions and anything new stay yours.
 - **The floor.** The same jobs as a small backstage office, under the board.
 - **Nothing sits waiting on a session that quietly ended.** A job whose session stopped (a closed laptop, a builder that
   ended its turn) is started again by the board a minute later; at the same step three times running, it waits for you.
@@ -85,7 +88,7 @@ for the installer only.
 | `factory/project.md` | **yours** | what the project is, who uses it, its rules: every agent reads it |
 | `factory/checks.sh` | **yours** | what decides whether a branch is fit to review |
 | `factory/config.json` | **yours** | models, reviewers, rounds, what a worktree is linked to |
-| `factory/jobs/`, `talks/`, `lessons/`, … | this computer's | never in git |
+| `factory/jobs/`, `talks/`, `lessons/`, `standin/`, … | this computer's | never in git |
 
 It needs the folder `factory/` at the top of the project, and stops if the project has one of its own.
 
@@ -97,6 +100,9 @@ It needs the folder `factory/` at the top of the project, and stops if the proje
   is a person's to decide. Say what must always come to you under *Always ask a person* in `factory/project.md`.
 - **The board is for this computer only** until you set `"share": true`; then other devices need its code, on networks you
   have said you trust. It is plain http there, except for paired devices.
+- **Quinn answers some of intake's questions for you**, from your earlier answers, talks and the decisions your project's
+  records name as yours, and the job goes on: check them under *Quinn for you*, or switch it off there. Each reading
+  is one model turn (with Opus, roughly a dollar the first time, while it writes its profile of you, and less after).
 - **Costs shown are guesses**, from Claude Code's own records and the prices in `config.json`, which are yours to correct.
   They, and what the board shows of agents at work, read files Claude Code doesn't document, and may stop working.
 - A job takes a copy of the last commit, so **commit what `init` and `/factory-setup` made** before the first one.
@@ -112,6 +118,7 @@ It needs the folder `factory/` at the top of the project, and stops if the proje
 | `protected` | what no job may change |
 | `rebuild` | commands that build the app again after merges, run only when you press the button |
 | `watch` | a model to use only while the plan has it, and under a spending cap |
+| `standin` | Quinn answering intake's questions for you: `on` at first (the board's *Quinn for you* switches it), its model and effort |
 
 After changing `name`, `base` or `rebuild_name`, run `update`: the agents' instructions mention them.
 

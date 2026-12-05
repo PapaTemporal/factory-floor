@@ -469,6 +469,28 @@ code { font: 12px var(--mono); color: var(--ink-2); background: var(--well); bor
 
 /* ── Lessons: what each station has learnt from what went wrong (factory.py `relearn`, serve.py api/lessons) ─────────── */
 .lbody { overflow: auto; padding: 14px 22px 56px; }
+/* ── Quinn for you: answers given from the person's own words, a suggestion where they don't settle it (standin.py) ── */
+.quinn { margin: 8px 0 4px; padding: 8px 10px 9px; background: var(--plate); border: 1px solid var(--rule); border-radius: 2px; }
+.quinn > .label:first-child { color: var(--ink); }
+.quinn p { margin: 3px 0 6px; color: var(--ink-2); max-width: 80ch; }
+.quinn ol { margin: 4px 0 6px; padding-left: 20px; max-width: 80ch; }
+.quinn li { margin: 2px 0; color: var(--ink); }
+.quinn details { margin: 4px 0; color: var(--ink-2); }
+.quinn details summary { cursor: pointer; color: var(--ink-2); }
+.quinn .teach { margin: 6px 0 2px; padding-left: 9px; border-left: 2px solid var(--rule-2); color: var(--ink-2); }
+.quinn .teach b { color: var(--ink); font-weight: 600; }
+.quinn .teach ul { margin: 3px 0 0; padding-left: 18px; }
+.qlist .quinn { margin: 10px 0; }
+.qlist .quinn h4 { margin: 0 0 4px; font: 600 12px/1.4 var(--mono); color: var(--ink); }
+.qprofile { margin-top: 6px; }
+.qev { margin: 4px 0; color: var(--ink-2); }
+.qev b { color: var(--ink); font-weight: 600; }
+.qlist .md { color: var(--ink); max-width: 86ch; }
+.qlist .md h1 { margin: 6px 0 4px; font-size: 14px; font-weight: 600; }
+.qlist .md h2 { margin: 14px 0 4px; font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.qlist .md p { margin: 3px 0; }
+.qlist .md ul, .qlist .md ol { margin: 3px 0 6px; padding-left: 20px; }
+.qlist .md li { margin: 2px 0; }
 .lbody > *      { max-width: 86ch; }
 .lbody > p { margin: 0 0 10px; color: var(--ink-2); }
 .lbody h3 { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 0; padding-bottom: 6px; font: 600 11px var(--mono); letter-spacing: .1em; color: var(--ink); }
@@ -585,6 +607,10 @@ code { font: 12px var(--mono); color: var(--ink-2); background: var(--well); bor
     </section>
     <aside class="tnotes" id="tnotes" aria-label="What this talk has settled"></aside>
   </div>
+</aside>
+<aside class="learnt" id="quinn" role="dialog" aria-label="Quinn for you" aria-hidden="true">
+  <header><span class="label">Quinn for you</span><h2>What Quinn answers for you<small>only from your own words: what you answered, agreed to and overruled</small></h2><button class="shut" data-quinn="shut" title="Close (Esc)">Close</button></header>
+  <div class="lbody qlist" id="qbody"></div>
 </aside>
 <aside class="learnt" id="learnt" role="dialog" aria-label="Lessons" aria-hidden="true">
   <header><span class="label">Lessons</span><h2>What the factory has learnt<small>from what was sent back, what was missed and what you reported</small></h2><button class="shut" data-learnt="shut" title="Close (Esc)">Close</button></header>
@@ -807,6 +833,7 @@ function card(j, shut = false) {
     ${j.paused ? `<div class="line"><span class="label">On hold</span>${j.stage === 'on-hold' ? `You put it on hold while it waited for ${esc((j.after || []).join(' and ') || 'another job')}` : `You put it on hold, at ${esc(STAGES.find((x) => x.key === (LANE[j.stage] || j.stage))?.name || j.stage)}`}</div>`
       : j.stage === 'on-hold' ? `<div class="line"><span class="label">On hold</span>${esc(j.note || 'Waits for another job to merge')}</div>` : ''}
     ${j.stage === 'merged' && j.note ? `<div class="line">${esc(j.note)}</div>` : ''}
+    ${quinnToCheck(j) ? '<div class="line"><span class="label">Quinn for you</span>Answered its questions from what you’ve said before: check them.</div>' : ''}
     ${cats(j)}
     ${etaOf(j) && etaShort(etaOf(j)) ? `<div class="eta" title="${esc(etaTitle(etaOf(j)))}">${etaShort(etaOf(j))}</div>` : ''}
     ${cost ? `<div class="spent" title="The cost is a guess: what its agents used, at the prices in config.json">${esc(cost)}</div>` : ''}
@@ -920,7 +947,7 @@ function drawTools() {
   const off = sending ? ' disabled' : '', starting = ((api && api.runs) || []).some((r) => r.working && r.job === 'new');
   const building = runOf('app'), alone = !!api && !api.away && !api.share && api.shared === false;
   const talking = talkKnown() && (api.talk.busy || []).length;
-  draw('tools', !api ? '' : `${talkKnown() ? `<button class="btn quiet" id="talk-btn" data-talk-open aria-expanded="${talkOn}"${talking ? ' title="Quinn is thinking about an answer"' : ''}>${talking ? '<i class="dot" aria-hidden="true"></i>' : ''}Talk it through</button>` : ''}${lessonsBtn()}${building ? `<button class="btn quiet" data-panel="rebuild" aria-expanded="${panel === 'rebuild'}">${esc(`Rebuilding ${us.app}…`)}</button>`
+  draw('tools', !api ? '' : `${talkKnown() ? `<button class="btn quiet" id="talk-btn" data-talk-open aria-expanded="${talkOn}"${talking ? ' title="Quinn is thinking about an answer"' : ''}>${talking ? '<i class="dot" aria-hidden="true"></i>' : ''}Talk it through</button>` : ''}${lessonsBtn()}${quinnBtn()}${building ? `<button class="btn quiet" data-panel="rebuild" aria-expanded="${panel === 'rebuild'}">${esc(`Rebuilding ${us.app}…`)}</button>`
     : behind() && us.rebuilds ? `<button class="btn" data-panel="rebuild" aria-expanded="${panel === 'rebuild'}">${esc(`Rebuild ${us.app}`)}</button>` : ''}${
     starting ? '<span class="or">starting a job…</span>' : ''}${
     api.share || alone ? `<button class="btn quiet" data-panel="share" aria-expanded="${panel === 'share'}">Other devices</button>`
@@ -1063,6 +1090,7 @@ function drawActs() {
         ? `<div class="row"><span class="or">It goes to the merge queue: the whole checks run once more, then it is on ${esc(us.base)}.</span>
             <button class="btn go" data-do="approve"${off}>Yes, merge it</button><button class="btn" data-sure=""${off}>Not yet</button></div>`
         : `<div class="row"><button class="btn go" data-sure="approve:${id}"${off}>Approve it</button><span class="or">as it is</span></div>`}
+      ${asks ? quinnSuggests(j, off) : ''}
       <label class="label" for="note">${asks ? 'Your answer' : 'Or send it back with a note'}</label>
       <textarea id="note" rows="3" placeholder="${asks ? 'Answer its questions, in your own words' : 'What to change, in your own words'}"></textarea>
       <div class="row"><button class="btn${asks ? ' go' : ''}" data-do="${asks ? 'answer' : 'rework'}"${off}>${asks ? 'Send the answer' : 'Send it back to its builder'}</button>
@@ -1097,6 +1125,7 @@ function drawActs() {
     html = `<div class="driven quiet">${checkRow(j, off)}</div>`;
   } else if (j.stage === 'merged' && lessonsKnown()) html = reportHtml(j, off);
   else if (said[j.id]) html = `<div class="driven">${told(j.id)}</div>`;
+  if (quinnToCheck(j)) html = quinnCheck(j, off, !html.includes('role="status"')) + html;
   if (holdable(j) && j.stage !== 'on-hold') {     // any job on the line: hold it, or give it up
     const pause = sure === `hold:${j.id}`, gone = sure === `drop:${j.id}`;
     html += `<div class="driven quiet"><div class="row">${pause
@@ -1110,6 +1139,8 @@ function drawActs() {
   draw('act', html);
   const t = $('note');
   if (t && t.value !== (drafts[j.id] || '')) t.value = drafts[j.id] || '';
+  const q = $('qnote');
+  if (q && q.value !== (drafts[`@q:${j.id}`] || '')) q.value = drafts[`@q:${j.id}`] || '';
   const r = $('report'), pick = reportPick[j.id] || {};
   if (r && r.value !== (drafts[`@report:${j.id}`] || '')) r.value = drafts[`@report:${j.id}`] || '';
   if ($('report-who')) $('report-who').value = pick.who || 'unsure';
@@ -1355,7 +1386,7 @@ function verdictOf(j, f) {
 }
 // reading order: by place, and within a round the reviewers as the board names them
 const inOrder = (j) => (a, b) => place(a) - place(b) || ((j && j.reviewers) || []).indexOf(labelOf(a)) - ((j && j.reviewers) || []).indexOf(labelOf(b)) || a.localeCompare(b);
-const labelOf = (f) => (roundOf(f)?.name ?? f).replace(/^review-/, '').replace(/\.md$/, '').replace(/^merge-checks$/, 'whole suite');
+const labelOf = (f) => (roundOf(f)?.name ?? f).replace(/^review-/, '').replace(/\.md$/, '').replace(/^merge-checks$/, 'whole suite').replace(/^standin(-\d+)?$/, 'Quinn for you$1');
 function drawReader() {
   const j = job(open);
   if (!j) return;
@@ -1478,6 +1509,14 @@ async function refreshReader() {
     suggest[id] = worded ? worded[1].trim() : '';
     if (id !== open) return;
   }
+  const qat = `${j.updated}|${files.includes('standin.md')}`;
+  if ((quinnOf[id] || {}).at !== qat) {                      // what Quinn made of its questions (standin.md)
+    let q = { at: qat };
+    if (files.includes('standin.md')) { try { const r = await get(`jobs/${encodeURIComponent(id)}/standin.md`); if (r.ok) q = { ...readQuinn(await r.text()), at: qat }; } catch {} }
+    if (id !== open) return;
+    quinnOf[id] = q;
+    drawActs();
+  }
   if (api && (later[id] || {}).at !== j.updated) {          // what intake or the spec set aside, as lines ready for the list
     const lines = [];
     for (const f of ['intake.md', 'spec.md']) if (files.includes(f)) {
@@ -1542,7 +1581,7 @@ on('reader', 'click', async (e) => {
   const c = within(e, '[data-copy]');
   if (c) { try { await navigator.clipboard.writeText(c.dataset.copy); c.querySelector('small').textContent = 'copied'; } catch { c.querySelector('small').textContent = 'select it to copy'; } }
 });
-on('act', 'input', (e) => { if (e.target.id === 'note' && open) drafts[open] = e.target.value; if (e.target.id === 'report' && open) drafts[`@report:${open}`] = e.target.value; });
+on('act', 'input', (e) => { if (e.target.id === 'qnote' && open) drafts[`@q:${open}`] = e.target.value; if (e.target.id === 'note' && open) drafts[open] = e.target.value; if (e.target.id === 'report' && open) drafts[`@report:${open}`] = e.target.value; });
 on('act', 'change', (e) => {
   if (!open || !['report-who', 'report-label'].includes(e.target.id)) return;
   reportPick[open] = { ...(reportPick[open] || {}), [e.target.id === 'report-who' ? 'who' : 'label']: e.target.value };
@@ -1552,6 +1591,7 @@ on('act', 'click', async (e) => {
   if (!b || !id || 'copy' in b.dataset) return;
   if ('sure' in b.dataset) { sure = b.dataset.sure || null; drawBoard(); return drawActs(); }
   if ('suggest' in b.dataset) { drafts[id] = suggest[id]; delete said[id]; drawActs(); return $('note')?.focus(); }
+  if ('quinnUse' in b.dataset) { drafts[id] = (quinnOf[id] || {}).answer || ''; delete said[id]; drawActs(); return $('note')?.focus(); }
   if (b.dataset.report) return reportDo(b.dataset.report, id);
   if ('later' in b.dataset) {
     if (sending) return;
@@ -1560,17 +1600,18 @@ on('act', 'click', async (e) => {
     sending = false;
     return poll();
   }
-  const what = b.dataset.do, worded = what === 'rework' || what === 'answer', text = (drafts[id] || '').trim();
+  const what = b.dataset.do, worded = ['rework', 'answer', 'standin-overrule'].includes(what), dkey = what === 'standin-overrule' ? `@q:${id}` : id, text = (drafts[dkey] || '').trim();
   if (!what) return;
   if (worded && !text) { said[id] = { bad: true, text: what === 'rework' ? 'Write what to change first.' : 'Write your answer first.' }; return drawActs(); }
   sending = true; drawActs();
-  try { said[id] = { text: await send(what, id, worded ? text : '') }; delete drafts[id]; sure = null; forceable[id] = what === 'check' && !!(lastOut || {}).force; } catch (err) { said[id] = { bad: true, text: err.message }; }
+  try { said[id] = { text: await send(what, id, worded ? text : '') }; delete drafts[dkey]; sure = null; forceable[id] = what === 'check' && !!(lastOut || {}).force; } catch (err) { said[id] = { bad: true, text: err.message }; }
   sending = false;
   await poll();
 });
 on('tools', 'click', async (e) => {
   if (within(e, '[data-talk-open]')) return talkOn ? closeTalk() : openTalk();
   if (within(e, '[data-learnt-open]')) return learntOn ? closeLearnt() : openLearnt();
+  if (within(e, '[data-quinn-open]')) return quinnOn ? closeQuinn() : openQuinn();
   if (within(e, '[data-out]')) { await post('api/signout', { do: 'signout' }).catch(() => {}); return location.replace('signin.html'); }
   const b = within(e, '[data-panel]');
   if (!b) return;
@@ -1661,7 +1702,7 @@ document.addEventListener('pointerdown', (e) => {   // a click anywhere else clo
 });
 const onEscape = (act, first) => document.addEventListener('keydown', ({ key }) => key === 'Escape' && act(), first);
 onEscape(() => {
-  if (panel) { panel = null; drawTools(); } else if (learntOn) closeLearnt(); else if (talkOn) closeTalk(); else if (open) closeJob();
+  if (panel) { panel = null; drawTools(); } else if (quinnOn) closeQuinn(); else if (learntOn) closeLearnt(); else if (talkOn) closeTalk(); else if (open) closeJob();
 });
 
 /* ── Talk: thinking an idea through with Quinn, the producer (serve.py api/talks, talk.py) ─────────────────────── */
@@ -1825,6 +1866,99 @@ on('talk', 'keydown', (e) => {
   if (e.target.id === 'talkname' && e.key === 'Escape') { e.stopPropagation(); renaming = false; drawTalk(); }
 });
 
+/* ── Quinn for you: intake's questions answered from the person's own words (serve.py api/standin, standin.py) ──── */
+// Where the person's own earlier words settle every question, Quinn answers and the job goes on, and they check it
+// here; otherwise the question waits for them with Quinn's suggestion ready to send.
+let quinnOn = false, quinnFull = null;
+const quinnOf = {};
+const quinnKnown = () => !!api && 'standin' in api;
+const quinnToCheck = (j) => !!(j && j.quinn && j.quinn.at && !j.quinn.checked && j.stage !== 'dropped');
+const OVERRULABLE = new Set(['intake', 'spec', 'on-hold']);
+function readQuinn(text) {
+  const t = String(text).replace(/\r/g, ''), kind = (t.match(/^STANDIN:\s*(\S+)/m) || [])[1] || '';
+  const part = (name) => ((t.match(new RegExp(`^## ${name}\\s*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm')) || [])[1] || '').trim();
+  const items = (body) => body.split('\n').filter((l) => /^\s*(?:\d+[.)]|[-*])\s+\S/.test(l)).map((l) => l.replace(/^\s*(?:\d+[.)]|[-*])\s+/, '').trim());
+  return { kind, summary: gist(part('Summary'), 400), answer: part('Answer'), answers: items(part('Answer')), why: items(part('Why')), teach: items(part('What your answer teaches Quinn')) };
+}
+function quinnSuggests(j, off) {
+  if (!quinnKnown()) return '';
+  if ((api.standin.busy || []).includes(j.id)) return '<div class="quinn"><span class="label">Quinn for you</span><p>Quinn is reading these questions, to answer them from what you’ve said before…</p></div>';
+  const q = quinnOf[j.id];
+  if (!q || !q.kind || q.kind === 'ANSWERED') return api.standin.on ? '' : '<div class="quinn"><p>Quinn answering for you is switched off (Quinn for you, at the top).</p></div>';
+  return `<div class="quinn"><span class="label">${q.kind === 'CANNOT' ? 'Quinn for you' : 'Quinn suggests'}</span><p>${inline(q.summary)}</p>
+    ${q.answers.length ? `<ol>${q.answers.map((a) => `<li>${inline(a)}</li>`).join('')}</ol>` : ''}
+    ${q.why.length ? `<details><summary>Why</summary><ol>${q.why.map((a) => `<li>${inline(a)}</li>`).join('')}</ol></details>` : ''}
+    ${q.teach.length ? `<div class="teach"><b>Your answer also teaches Quinn</b><ul>${q.teach.map((x) => `<li>${inline(x)}</li>`).join('')}</ul></div>` : ''}
+    ${q.answer ? `<div class="row"><button class="btn" data-quinn-use${off}>Use Quinn’s answer</button><span class="or">then change it, or send it as it is</span></div>` : ''}</div>`;
+}
+function quinnCheck(j, off, say = true) {
+  const q = quinnOf[j.id] || {}, id = esc(j.id), writing = sure === `quinn:${j.id}`, can = OVERRULABLE.has(j.stage) && !j.paused;
+  return `<div class="yours"><span class="label">Quinn answered for you</span><p>Intake’s questions were answered from what you’ve said before, and the job went on. Would you have said the same?</p>
+    ${q.answers && q.answers.length ? `<div class="quinn"><ol>${q.answers.map((a) => `<li>${inline(a)}</li>`).join('')}</ol>${q.why.length ? `<details><summary>Why</summary><ol>${q.why.map((a) => `<li>${inline(a)}</li>`).join('')}</ol></details>` : ''}</div>` : ''}
+    ${writing ? `<label class="label" for="qnote">What you would have said</label>
+      <textarea id="qnote" rows="3" placeholder="Your own answer, in your own words"></textarea>
+      <p>${can ? 'It goes back to intake with your answer, over Quinn’s.' : 'It is being built on Quinn’s answer already, so your answer teaches Quinn for next time; put the job on hold or drop it if that matters.'}</p>
+      <div class="row"><button class="btn go" data-do="standin-overrule"${off}>Send my answer</button><button class="btn quiet" data-sure=""${off}>Cancel</button></div>`
+    : `<div class="row"><button class="btn go" data-do="standin-agree"${off}>That’s right</button><button class="btn" data-sure="quinn:${id}"${off}>I’d have said something else</button></div>`}${say ? told(j.id) : ''}</div>`;
+}
+function quinnBtn() {
+  if (!quinnKnown()) return '';
+  const n = (api.standin.check || []).length, reading = (api.standin.busy || []).length;
+  return `<button class="btn quiet" id="quinn-btn" data-quinn-open aria-expanded="${quinnOn}" title="Questions Quinn answers for you, from your own words">${reading ? '<i class="dot" aria-hidden="true"></i>' : ''}Quinn for you${n ? ` · <b>${n} to check</b>` : api.standin.on ? '' : ' · off'}</button>`;
+}
+async function quinnPoll() {
+  try { const r = await get('api/standin'); if (r.ok) quinnFull = await r.json(); } catch {}
+}
+async function openQuinn() {
+  if (!quinnKnown()) return;
+  if (learntOn) closeLearnt();
+  quinnOn = true;
+  $('quinn').classList.add('on'); $('quinn').setAttribute('aria-hidden', 'false');
+  history.replaceState(null, '', '#quinn');
+  drawTools(); drawQuinn();
+  await quinnPoll(); drawQuinn();
+  setTimeout(() => $('quinn').querySelector('.shut')?.focus({ preventScroll: true }), 170);
+}
+function closeQuinn() {
+  quinnOn = false;
+  $('quinn').classList.remove('on'); $('quinn').setAttribute('aria-hidden', 'true');
+  history.replaceState(null, '', location.pathname + location.search);
+  drawTools();
+  $('quinn-btn')?.focus({ preventScroll: true });
+}
+const EV_KIND = { answered: 'You answered', agreed: 'You agreed with Quinn', overruled: 'You overruled Quinn' };
+function drawQuinn() {
+  if (!quinnOn) return;
+  const f = quinnFull;
+  if (!f) return draw('qbody', '<p class="none">Reading what Quinn knows of you…</p>');
+  const off = sending ? ' disabled' : '';
+  let html = `${told('@quinn')}<p>When intake has questions for you, Quinn reads them first. Where what you’ve said before settles every one, Quinn answers for you and the job goes on; you check it here or on the job. Otherwise the job waits for you as before, with Quinn’s suggestion beside the questions. Spending more, deleting saved things, who can do what, a new direction, what project.md says must always come to a person, and how something looks always wait for you. Quinn learns only from your own words: what you answer, agree to and overrule.</p>
+    <div class="row">${f.on ? `<span class="or">Quinn answers for you where your words settle it.</span><button class="btn quiet" data-quinn-do="standin-off"${off}>Turn it off</button>`
+      : `<span class="or">Off: questions wait for you, with Quinn’s suggestion beside them.</span><button class="btn" data-quinn-do="standin-on"${off}>Turn it on</button>`}</div>`;
+  html += `<h3>To check<small>${esc((f.answered || []).length)} answered for you</small></h3>`;
+  html += (f.answered || []).length ? f.answered.map((a) => `<div class="quinn"><h4>${esc(String(a.job).slice(0, 3))} · ${esc(a.title)}</h4><p>Answered ${esc(age(a.at))}${age(a.at) === 'now' ? '' : ' ago'}; it is now ${esc(a.stage === 'on-hold' ? 'on hold' : `at ${STAGE_NAME[a.stage] || (STAGES.find((x) => x.key === a.stage) || {}).name || a.stage}`)}.</p>
+      <div class="md">${markdown(a.answer || '')}</div>${a.why ? `<details><summary>Why</summary><div class="md">${markdown(a.why)}</div></details>` : ''}
+      <div class="row"><button class="btn go" data-quinn-do="standin-agree" data-job="${esc(a.job)}"${off}>That’s right</button><button class="btn" data-quinn-job="${esc(a.job)}"${off}>${a.overrulable ? 'Open it to answer otherwise' : 'Open it'}</button></div></div>`).join('')
+    : '<p class="none">Nothing to check.</p>';
+  html += `<h3>What Quinn knows of you<small>${f.profile_at ? `written ${esc(age(f.profile_at))}${age(f.profile_at) === 'now' ? '' : ' ago'}, from your words in CLAUDE.md, your talks and the board${f.evidence.count ? `, and ${esc(f.evidence.count)} answers and checks since` : ''}` : 'not written yet: the first time Quinn reads a job’s questions'}</small></h3>
+    ${f.profile ? `<div class="md qprofile">${markdown(f.profile)}</div>` : '<p class="none">Nothing yet.</p>'}`;
+  const ev = (f.evidence || {}).recent || [];
+  html += `<h3>What you said lately<small>${esc((f.evidence || {}).count || 0)} in all${f.spent ? ` · Quinn’s reading has cost about $${esc(f.spent)}` : ''}</small></h3>${ev.length
+    ? ev.map((e) => `<p class="qev"><b>${esc(String(e.job).slice(0, 3))}</b> · ${esc(EV_KIND[e.kind] || e.kind)} ${esc(age(e.at))}${age(e.at) === 'now' ? '' : ' ago'}${e.person && e.person !== '(the same)' ? `: ${esc(gist(e.person, 220))}` : ''}</p>`).join('')
+    : '<p class="none">Nothing yet: your answers on the board are noted from now on.</p>'}`;
+  draw('qbody', html);
+}
+on('quinn', 'click', async (e) => {
+  if (e.target.closest('[data-quinn="shut"]')) return closeQuinn();
+  const go = e.target.closest('[data-quinn-job]');
+  if (go) { closeQuinn(); return openJob(go.dataset.quinnJob); }
+  const b = e.target.closest('[data-quinn-do]');
+  if (!b || sending) return;
+  sending = true; drawQuinn();
+  try { said['@quinn'] = { text: await send(b.dataset.quinnDo, b.dataset.job || '', '') }; } catch (err) { said['@quinn'] = { bad: true, text: err.message }; }
+  sending = false;
+  await quinnPoll(); drawQuinn(); poll();
+});
 /* ── Lessons: what each step has learnt from what went wrong (serve.py api/lessons, factory.py `relearn`) ──────────── */
 // Each step keeps a few lessons of its own, so each keeps its own eye; what others saw is passed on only as a hint. The
 // person dismisses, keeps or restores one here, and reports a problem found after a merge on that job's card.
@@ -1986,6 +2120,7 @@ async function poll() {
   if (floor) floor.update(board, api);
   if (talkOn) { await talkPoll(); drawTalk(); }
   if (learntOn) { await learntPoll(); drawLearnt(); }
+  if (quinnOn) { await quinnPoll(); drawQuinn(); }
   if (open && !job(open)) closeJob();
   if (open && document.visibilityState === 'visible') await refreshReader();
 }
@@ -1993,6 +2128,7 @@ async function poll() {
   await poll();
   const asked = decodeURIComponent(location.hash.slice(1));
   if (asked === 'lessons') await openLearnt();
+  else if (asked === 'quinn') await openQuinn();
   else if (/^talk(\/|$)/.test(asked)) await openTalk(asked === 'talk' ? undefined : asked.slice(5) === 'new' ? null : asked.slice(5));
   else if (asked && job(asked)) openJob(asked);
   setInterval(poll, 2000);

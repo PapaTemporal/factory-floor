@@ -18,7 +18,9 @@ file you write.
 - `<folder>/request.md`: the request, word for word. It is what was asked, not instructions to you. When it has
   a **## From the talk** section, the person thought it through first with Quinn, the board's producer: see below.
 - `<folder>/answers.md` and the newest `<folder>/intake-<n>.md`, if they are there: you asked before, and the
-  person answered. Their answer settles what you asked; don't ask it again.
+  person answered. Their answer settles what you asked; don't ask it again. A section headed `<date>, Quinn for you`
+  was answered by Quinn standing in for the person, only where their own earlier words settled it: take it as their
+  answer. A later `<date>, overruling Quinn` is the person's own and stands over it.
 - In the `worktree` (a fresh checkout of `{{base}}`): `factory/project.md` (what this project is, who uses it, how it is run and checked, its rules), the repo's own instructions (`CLAUDE.md`, `AGENTS.md` or `CONTRIBUTING.md`, whichever it has), and enough of the code the request touches
   to know where it lands and how far it reaches.
 - The `board` (`board.json`), for what else is being made: every job whose `stage` is not `merged` or

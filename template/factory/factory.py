@@ -20,6 +20,9 @@ a session can do: spawn agents, and talk to the person.
   A person's answers (the words on stdin)
     $F answer <id>              a job with questions goes back to intake with the answer
     $F rework <id>              a job that waits for a person goes back to its builder with the note
+    $F answer <id> --quinn      the same, answered by Quinn for the person (the board's server, standin.py)
+    $F overrule <id>            the person's own answer over Quinn's: back to intake if nothing is built on it yet
+    $F agree <id>               the person would have answered as Quinn did
     $F approve <id>             a job that waits for a person goes to the merge queue: a person's yes
     $F drop <id>                a job is given up, at any stage before its merge (its branch is kept)
     $F hold <id> / go <id>      a person puts a job on hold where it is (nothing steps it), and carries it on
@@ -88,7 +91,7 @@ MOVES = {
     'intake':      {'needs-info', 'on-hold', 'spec', 'dropped'},
     'needs-info':  {'intake', 'dropped'},
     'on-hold':     {'intake', 'dropped'},                    # it builds on a job that isn't merged yet
-    'spec':        {'build', 'dropped'},
+    'spec':        {'build', 'dropped', 'intake'},            # back to intake only when the person overrules Quinn's answer for them
     'build':       {'gate', 'needs-human', 'dropped'},
     'gate':        {'review', 'build', 'needs-human', 'dropped'},
     'review':      {'approve', 'build', 'needs-human', 'dropped'},
@@ -166,6 +169,7 @@ DEFAULTS = {
     'rebuild': [],                                            # the commands that rebuild it; none: nothing is ever rebuilt
     'rebuild_name': 'the app',
     'talk': {'model': 'opus', 'effort': 'medium'},
+    'standin': {'on': True, 'model': 'opus', 'effort': 'medium'},
     'lessons': {},
     'runner': ['claude', '-p', '{prompt}', '--permission-mode', 'auto', '--model', 'sonnet', '--effort', 'medium'],
     'runner_env': {'CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS': '10800000'},
@@ -2522,19 +2526,141 @@ def in_backlog() -> int:
     return sum(x['state'] != 'done' for x in backlog_items())
 
 
-def answer(id: str, text: str) -> str:
+# ── Quinn, standing in for the person (standin.py): intake's questions answered from the person's own earlier words where
+# those settle them, a suggestion otherwise. What the person answers, agrees to or overrules is the evidence Quinn learns
+# from: only their own words, one line each in standin/evidence.jsonl.
+STANDIN = HOME / 'standin'
+QUINN_HEAD = 'Quinn for you'                                   # how answers.md marks an answer Quinn gave
+JOB_ID = re.compile(r'^\d{3}-[a-z0-9-]{1,40}$')
+
+
+def intake_key(d: Path) -> str:
+    """Which reading of intake a stand-in answer was for: its intake.md as it is."""
+    import hashlib
+    return hashlib.sha1(read_text(d / 'intake.md').encode()).hexdigest()[:12]
+
+
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text()
+    except OSError:
+        return ''
+
+
+def asked(d: Path) -> list[str]:
+    """intake.md's questions, a line each."""
+    out, on = [], False
+    for l in read_text(d / 'intake.md').splitlines():
+        if re.match(r'^##\s+Questions?\s*$', l, re.I):
+            on = True
+        elif on and re.match(r'^#{1,2}\s', l):
+            break
+        elif on and re.match(r'^\s*\d+[.)]\s+\S', l):
+            out.append(one_line(re.sub(r'^\s*\d+[.)]\s+', '', l)))
+        elif on and out and l.strip() and l.startswith(' '):
+            out[-1] += ' ' + one_line(l)
+    return out
+
+
+def stood_in(d: Path) -> dict:
+    """What Quinn made of this job's questions (standin.md): {kind: ANSWERED|SUGGESTED|CANNOT, for, answer, teach}."""
+    text = read_text(d / 'standin.md')
+    if not text:
+        return {}
+    h = header(d / 'standin.md')
+    part = lambda name: (re.search(rf'^## {name}\s*\n(.*?)(?=^## |\Z)', text, re.M | re.S) or [None, ''])[1].strip()
+    return {'kind': h.get('STANDIN', ''), 'for': h.get('FOR', ''), 'answer': part('Answer'),
+            'teach': [one_line(re.sub(r'^\s*[-*]\s+', '', l)) for l in part('What your answer teaches Quinn').splitlines() if l.strip().startswith(('-', '*'))]}
+
+
+def heard(kind: str, id: str, person: str = '', quinn: str = '', questions: list | None = None, teach: list | None = None):
+    """One thing the person said about Quinn's answers, or an answer of theirs: the evidence Quinn learns from."""
+    STANDIN.mkdir(exist_ok=True)
+    row = {'at': now(), 'job': id, 'kind': kind, 'questions': questions or [], 'quinn': quinn.strip(), 'person': person.strip(),
+           'teach': teach or []}
+    with (STANDIN / 'evidence.jsonl').open('a') as f:
+        f.write(json.dumps(row, ensure_ascii=False) + '\n')
+
+
+def answer(id: str, text: str, by: str = 'person') -> str:
+    """intake's questions answered: by the person, or by Quinn for them (`by='quinn'`, from what they've said before)."""
     if not text.strip():
         stop('answer: the answer comes on stdin')
     with board() as b:
         j = job(b, id)
         d = folder(j['id'])
+        if j['stage'] != 'needs-info':
+            stop(f"{j['id']} has no questions waiting (it is at {j['stage']})")
+        qs, q = asked(d), stood_in(d)
+        mine = q if q.get('for') == intake_key(d) else {}
         try:
             move(j, 'intake', '')
         except Refused as e:
             stop(str(e))
         aside(d, 'intake')
+        if by != 'quinn':
+            aside(d, 'standin')                                   # what Quinn made of these questions is history now
         with (d / 'answers.md').open('a') as f:
-            f.write(f'## {now()[:10]}\n\n{text.strip()}\n\n')
+            f.write(f"## {now()[:10]}{', ' + QUINN_HEAD if by == 'quinn' else ''}\n\n{text.strip()}\n\n")
+        j['asked'] = {}
+        if by == 'quinn':
+            j['quinn'] = {'at': now(), 'questions': len(qs), 'asked': qs[:12]}
+        else:
+            j.pop('quinn', None)
+            if mine.get('answer') and one_line(mine['answer']) == one_line(text):
+                heard('agreed', j['id'], text, mine['answer'], qs, mine.get('teach'))      # Quinn's suggestion, taken as it was
+            else:
+                heard('answered', j['id'], text, mine.get('answer', ''), qs, mine.get('teach'))
+        return j['id']
+
+
+def agree(id: str) -> str:
+    """The person read what Quinn answered for them and would have said the same."""
+    with board() as b:
+        j = job(b, id)
+        if not (j.get('quinn') or {}).get('at') or j['quinn'].get('checked'):
+            stop(f"{j['id']}: Quinn didn't answer anything for you here that is still to check")
+        d = folder(j['id'])
+        j['quinn']['checked'] = 'agreed'
+        heard('agreed', j['id'], '(the same)', last_quinn(d), j['quinn'].get('asked') or [], [])
+        return f"{j['id']}: noted, Quinn answered as you would have"
+
+
+def last_quinn(d: Path) -> str:
+    """The last answer Quinn gave for the person in this job's answers.md."""
+    parts = re.split(rf'^## \d{{4}}-\d\d-\d\d, {QUINN_HEAD}\s*$', read_text(d / 'answers.md'), flags=re.M)
+    said = re.split(r'^## ', parts[-1], flags=re.M)[0].strip() if len(parts) > 1 else ''
+    return re.sub(r'\A\(Quinn answered for you[^)]*\)\s*', '', said)        # its answers, not the line that says whose they are
+
+
+OVERRULABLE = ('intake', 'spec', 'on-hold')                    # before anything is built on the answer
+
+
+def overrule(id: str, text: str) -> str:
+    """The person would have answered otherwise. Before the build, the job goes back to intake with their answer (the
+    server has stopped its session first); after, it is noted for Quinn, and the job is theirs to hold or drop."""
+    if not text.strip():
+        stop('overrule: your answer comes on stdin')
+    with board() as b:
+        j = job(b, id)
+        if not (j.get('quinn') or {}).get('at') or j['quinn'].get('checked'):
+            stop(f"{j['id']}: Quinn didn't answer anything for you here that is still to check")
+        d = folder(j['id'])
+        heard('overruled', j['id'], text, last_quinn(d), j['quinn'].get('asked') or [], [])
+        j['quinn']['checked'] = 'overruled'
+        if j['stage'] not in OVERRULABLE or j.get('paused'):
+            return (f"{j['id']}: noted for Quinn. It is past its spec already ({j['stage']}), so it is being built on Quinn's answer: "
+                    "put it on hold or drop it if that matters.")
+        with (d / 'answers.md').open('a') as f:
+            f.write(f'## {now()[:10]}, overruling Quinn\n\nThe person would not have answered as Quinn did above. Their own answer, '
+                    f'which stands over Quinn\'s:\n\n{text.strip()}\n\n')
+        if j['stage'] == 'on-hold':                           # intake reads it when the job comes back
+            return f"{j['id']}: your answer is with it. Intake reads it when the job comes off hold."
+        if j['stage'] == 'spec':
+            move(j, 'intake', '')
+            aside(d, 'spec')
+        aside(d, 'intake')
+        aside(d, 'standin')
         j['asked'] = {}
         return j['id']
 
@@ -2834,7 +2960,7 @@ def doctor() -> int:
           'install Claude Code, or set "runner" in factory/config.json')
     check(not CONFIG_ERROR, 'config.json reads', CONFIG_ERROR, 'put it right in factory/config.json')
     agents = MAIN / '.claude' / 'agents'
-    missing = [f'{PREFIX}{x}.md' for x in [*ROLES, 'producer'] if not (agents / f'{PREFIX}{x}.md').is_file()]
+    missing = [f'{PREFIX}{x}.md' for x in [*ROLES, 'producer', 'stand-in'] if not (agents / f'{PREFIX}{x}.md').is_file()]
     check(not missing, 'every station has its agent', f"no agent file for: {', '.join(missing)} (in .claude/agents/)",
           'install again, or add the file; "agent_prefix" in factory/config.json is what their names begin with')
     unfilled = [f.name for f in agents.glob(f'{PREFIX}*.md') if re.search(r'\{\{\w+\}\}', have(f))] if agents.is_dir() else []
@@ -2981,9 +3107,19 @@ def main(argv: list[str]):
         print(queue())
     elif cmd == 'show':
         print(show())
-    elif cmd in ('answer', 'rework'):
+    elif cmd == 'answer':
+        need(1, '<job-id> [--quinn]   (the words on stdin)')
+        print(step(answer(a[0], sys.stdin.read(), 'quinn' if '--quinn' in a else 'person')))
+    elif cmd == 'rework':
         need(1, '<job-id>   (the words on stdin)')
-        print(step((answer if cmd == 'answer' else rework)(a[0], sys.stdin.read())))
+        print(step(rework(a[0], sys.stdin.read())))
+    elif cmd == 'overrule':
+        need(1, '<job-id>   (your own answer on stdin)')
+        out = overrule(a[0], sys.stdin.read())
+        print(step(out) if JOB_ID.match(out) else out)
+    elif cmd == 'agree':
+        need(1, '<job-id>')
+        print(agree(a[0]))
     elif cmd == 'approve':
         need(1, '<job-id>')
         print(step(approve(a[0])))

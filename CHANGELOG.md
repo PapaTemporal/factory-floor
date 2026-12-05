@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Quinn stands in for the person on intake's questions: where their own earlier words (answers on the board, talks,
+  decisions the project's records name as theirs) settle every question, Quinn answers for them and the job goes on,
+  to be checked under *Quinn for you* (*That's right*, or their own answer: before the build it goes back to intake);
+  otherwise the job waits for them with Quinn's suggestion. It learns only from what they answer, agree to and
+  overrule, and keeps a profile of how they decide. config.json `standin`; `factory.py agree`, `overrule`,
+  `answer --quinn`.
 - A job whose session ended with the job still on the line is started again by the board a minute later; ended so at the
   same step three times running, it waits for you, with a notice. A builder waits for its own checks with
   `factory.py await <pid>` instead of ending its turn on them. After the computer has been off, a session's old process

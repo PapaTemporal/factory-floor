@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-STATIONS = ['intake', 'spec-writer', 'builder', 'review-security', 'review-code', 'review-ux', 'review-ui', 'approver', 'producer']
+STATIONS = ['intake', 'spec-writer', 'builder', 'review-security', 'review-code', 'review-ux', 'review-ui', 'approver', 'producer', 'stand-in']
 CHECKS = textwrap.dedent('''\
     #!/usr/bin/env bash
     set -euo pipefail
@@ -497,6 +497,108 @@ class Sessions(Case):
         self.assertEqual(p.py('import json, serve\nprint(json.dumps(serve.left()))'), {}, 'the usage limit is not this rule')
 
 
+class StandIn(Case):
+    """Quinn answers intake's questions from the person's own words where they settle them, suggests otherwise, and learns
+    from what the person answers, agrees to and overrules. Quinn's model turn is stood in for by a reply written here."""
+    QUESTIONS = 'DECISION: NEEDS-INFO\nSIZE: small\nRISK: none\nSURFACES: none\nPOINTS: 2\nAREA: app\n\n## Summary\n- two things\n\n## Questions\n1. Build the slice first? — or I will.\n2. One for all, or each its own? — or each its own.\n'
+
+    def asking(self, p, words):
+        p.open(words)
+        id = p.board()['jobs'][-1]['id']
+        (p.dir / 'factory' / 'jobs' / id / 'intake.md').write_text(self.QUESTIONS)
+        p.f('step', id, 'intake')
+        self.assertEqual(p.job(id)['stage'], 'needs-info')
+        return id
+
+    def quinn(self, p, id, answers):
+        """Quinn's turn, as if its run had just ended with this reply; what the board then does is the real code's."""
+        reply = 'Read them.\n<answers>' + json.dumps(answers) + '</answers>\n<profile>\n# How the person decides\n\n## What matters most to them\n- small first — job 001\n</profile>'
+        return p.py(f'''
+            import json, subprocess, sys, standin as S, factory as F
+            d = F.folder({id!r})
+            S.BUSY.mkdir(parents=True, exist_ok=True); S.TURNS.mkdir(parents=True, exist_ok=True)
+            (S.TURNS / 'x.json').write_text(json.dumps({{'result': {reply!r}, 'total_cost_usd': 0.5}}))
+            (S.BUSY / ({id!r} + '.json')).write_text(json.dumps({{'pid': 999999, 'name': 'x', 'key': F.intake_key(d), 't': 0}}))
+            said = []
+            def act(i, w):
+                said.append(w)
+                subprocess.run([sys.executable, str(F.HOME / 'factory.py'), 'answer', i, '--quinn'], input=w, text=True, capture_output=True, check=True)
+            S.act = act
+            S.finish({id!r})
+            print(json.dumps({{'standin': F.stood_in(d), 'said': said, 'due': S.due(F.read()), 'profile': S.PROFILE.exists()}}))''')
+
+    def evidence(self, p):
+        f = p.dir / 'factory' / 'standin' / 'evidence.jsonl'
+        return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
+
+    def test_a_suggestion_when_their_words_dont_settle_it(self):
+        p = self.started()
+        id = self.asking(p, 'first')
+        out = self.quinn(p, id, [{'n': 1, 'answer': 'Build the slice first', 'covered': True, 'because': '"small first" — job 001'},
+                                 {'n': 2, 'answer': 'Each its own', 'covered': False, 'because': 'never said', 'teach': 'Per thing or for all, usually?'}])
+        self.assertEqual(out['standin']['kind'], 'SUGGESTED')
+        self.assertEqual(out['said'], [], 'nothing is answered for them')
+        self.assertEqual(out['due'], [], 'read once for these questions')
+        self.assertTrue(out['profile'])
+        self.assertEqual(p.job(id)['stage'], 'needs-info')
+        text = (p.folder(id) / 'standin.md').read_text()
+        self.assertIn('nothing you\'ve said settles question 2', text)
+        self.assertIn('- Per thing or for all, usually?', text)
+        p.f('answer', id, words=out['standin']['answer'])         # sent as Quinn suggested it
+        e = self.evidence(p)
+        self.assertEqual([x['kind'] for x in e], ['agreed'])
+        self.assertEqual(e[0]['questions'][0], 'Build the slice first? — or I will.')
+        self.assertEqual(e[0]['teach'], ['Per thing or for all, usually?'])
+
+    def test_theirs_alone_waits_for_them(self):
+        p = self.started()
+        id = self.asking(p, 'second')
+        out = self.quinn(p, id, [{'n': 1, 'answer': 'Yes', 'covered': True, 'because': 'q'},
+                                 {'n': 2, 'answer': 'A new paid service', 'covered': True, 'yours': True, 'because': 'it spends more'}])
+        self.assertEqual(out['standin']['kind'], 'SUGGESTED')
+        self.assertIn('question 2 is yours to decide', (p.folder(id) / 'standin.md').read_text())
+        p.f('answer', id, words='No: keep it free')
+        self.assertEqual(self.evidence(p)[-1]['kind'], 'answered')
+        self.assertFalse((p.folder(id) / 'standin.md').exists(), 'its reading is set aside once answered')
+
+    def test_answered_for_them_then_agreed_or_overruled(self):
+        p = self.started()
+        settled = [{'n': 1, 'answer': 'Build the slice first', 'covered': True, 'because': 'q'},
+                   {'n': 2, 'answer': 'Each its own', 'covered': True, 'because': 'q'}]
+        a = self.asking(p, 'agreed one')
+        out = self.quinn(p, a, settled)
+        self.assertEqual(out['standin']['kind'], 'ANSWERED')
+        self.assertEqual(len(out['said']), 1)
+        self.assertEqual(p.job(a)['stage'], 'intake')
+        self.assertIn(', Quinn for you\n', (p.folder(a) / 'answers.md').read_text())
+        self.assertIn('agree', p.f('agree', a))
+        self.assertIn('still to check', p.f('agree', a, ok=False))
+        b = self.asking(p, 'overruled one')
+        self.quinn(p, b, settled)
+        p.intake(b)                                               # intake took Quinn's answer; the spec is being written
+        self.assertEqual(p.job(b)['stage'], 'spec')
+        (p.folder(b) / 'spec.md').write_text('# Spec\n')
+        p.f('overrule', b, words='No: all of it in one')
+        self.assertEqual(p.job(b)['stage'], 'intake', 'back to intake with their answer')
+        self.assertTrue((p.folder(b) / 'spec-1.md').exists())
+        self.assertIn('overruling Quinn', (p.folder(b) / 'answers.md').read_text())
+        kinds = [(x['kind'], x['person'], x['quinn']) for x in self.evidence(p)]
+        self.assertEqual(kinds[0], ('agreed', '(the same)', '1. Build the slice first\n2. Each its own'))
+        self.assertEqual(kinds[1], ('overruled', 'No: all of it in one', '1. Build the slice first\n2. Each its own'))
+        self.assertEqual(self.evidence(p)[1]['questions'][1], 'One for all, or each its own? — or each its own.')
+        full = p.py('import json, standin\nprint(json.dumps(standin.full()))')
+        self.assertEqual(full['answered'], [], 'both checked')
+        self.assertEqual(full['evidence']['count'], 2)
+
+    def test_switched_off_it_only_suggests(self):
+        p = self.started()
+        id = self.asking(p, 'off')
+        p.py('import json, standin\nstandin.switch(False)\nprint(json.dumps(standin.on()))')
+        out = self.quinn(p, id, [{'n': 1, 'answer': 'Yes', 'covered': True, 'because': 'q'}, {'n': 2, 'answer': 'Each', 'covered': True, 'because': 'q'}])
+        self.assertEqual(out['standin']['kind'], 'SUGGESTED')
+        self.assertEqual(out['said'], [])
+
+
 class ByHand(Case):
     def test_land(self):
         p = self.started({'base': 'trunk', 'rebuild': ['touch built'], 'rebuild_name': 'The site', 'app_paths': ['src/']}, base='trunk')
@@ -658,6 +760,8 @@ class Board(Case):
         p.open()
         (p.dir / 'factory' / 'talks').mkdir()
         (p.dir / 'factory' / 'talks' / 'memory.md').write_text('secret\n')
+        (p.dir / 'factory' / 'standin').mkdir()
+        (p.dir / 'factory' / 'standin' / 'profile.md').write_text('# How the person decides\nsecret\n')
         (p.dir / 'factory' / '.board-share.json').write_text('{"code": "secret"}')
         (p.tmp / 'outside.txt').write_text('secret\n')
         os.symlink(p.tmp / 'outside.txt', p.dir / 'factory' / 'jobs' / 'link.txt')
@@ -669,8 +773,11 @@ class Board(Case):
                          {'name': 'A <b>&"name"', 'base': 'trunk', 'rebuild_name': 'The site', 'can_rebuild': False, 'port': port, 'shared': False, 'test': True})
         self.assertNotIn('share', s)
         self.assertEqual(heads['Content-Type'], 'application/json')
+        self.assertEqual(s['standin'], {'on': True, 'busy': [], 'check': []})
+        code, body, _ = self.ask(port, '/api/standin')
+        self.assertEqual((code, json.loads(body)['profile']), (200, '# How the person decides\nsecret'), 'through the API, at this computer')
         for path in ('/talks/memory.md', '//talks/memory.md', '/Talks/memory.md', '/%74alks/memory.md', '/talks', '/talks/', '/talks#x', '/./talks/memory.md',
-                     '/jobs/../talks/memory.md', '/.board-share.json', '/%2eboard-share.json', '/jobs//..//.board-share.json', '/.pairing/ca.key',
+                     '/jobs/../talks/memory.md', '/standin/profile.md', '/Standin/profile.md', '/%73tandin/profile.md', '/standin/', '/.board-share.json', '/%2eboard-share.json', '/jobs//..//.board-share.json', '/.pairing/ca.key',
                      '/../README.md', '/%2e%2e/README.md', '/..%2fREADME.md', '/jobs/../../README.md', '/jobs/link.txt', '/talk%C5%BF/memory.md', '/x%00y'):
             code, body, _ = self.ask(port, path)
             self.assertEqual(code, 404, path)

@@ -34,6 +34,7 @@
   "app_paths": [],
 
   "talk": { "model": "opus", "effort": "medium" },
+  "standin": { "on": true, "model": "opus", "effort": "medium" },
   "lessons": { "window": 10, "active_at": 2, "spec_at": 3, "most": 5, "permanent": 5, "fade": 8, "judge_after": 5, "recurred": 2, "hints": 2, "labels_shown": 24 },
 
   "runner": ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--model", "sonnet", "--effort", "medium"],

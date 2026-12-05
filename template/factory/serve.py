@@ -82,6 +82,7 @@ if os.name != 'posix':
 import factory as F                                           # noqa: E402  (HOME, MAIN, CONFIG, read, now, Refused)
 import pairing as P                                           # noqa: E402  (paired devices: the encrypted port, any network)
 import talk as T                                              # noqa: E402  (Talk: the conversation with Quinn, the producer)
+import standin as S                                           # noqa: E402  (Quinn standing in for the person: intake's questions)
 
 RUNS = F.HOME / 'runs'
 KEY = secrets.token_urlsafe(24)                              # new each start: a page loaded before has to load again
@@ -780,7 +781,7 @@ def leave_mark(id: str):
 
 
 # ── its own code, changed on the base branch ─────────────────────────────────────────────────────────────────
-OWN = [Path(__file__).resolve(), Path(F.__file__).resolve(), Path(P.__file__).resolve(), Path(T.__file__).resolve(), F.HOME / 'config.json']
+OWN = [Path(__file__).resolve(), Path(F.__file__).resolve(), Path(P.__file__).resolve(), Path(T.__file__).resolve(), Path(S.__file__).resolve(), F.HOME / 'config.json']
 stamp = lambda: tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in OWN)
 born, seen_own, refused_own = stamp(), stamp(), None
 
@@ -843,6 +844,7 @@ def feed():
         try:
             renew()
             with one:
+                S.tick()                                      # questions waiting for the person: Quinn reads them first
                 if not (RUNNER and shutil.which(RUNNER[0])):
                     continue
                 ended = {id: at for id, at in stopped().items() if at and time.time() > at + 15}
@@ -891,6 +893,30 @@ def feed():
             print(f'{F.now()}  the list could not be handed out: {e}', flush=True)
 
 
+def quinn_answers(id: str, words: str):
+    """Quinn's answers, from the person's own words, settle every question a job had: it goes back to intake with them."""
+    with one:
+        try:
+            script('answer', id, '--quinn', words=words)
+        except F.Refused as e:
+            return print(f'{F.now()}  stand-in {id[:3]}: not answered ({e})', flush=True)
+        started = session(id, 'answer', f'resume {id}')
+    print(f'{F.now()}  stand-in {id[:3]}: answered for the person' + ('' if started else ' (no session started)'), flush=True)
+    if not TEST:
+        tell(f"Quinn answered {id[:3]}'s questions for you, from what you've said before: check them on the board.")
+
+
+def test_feed():
+    """A test board hands nothing out, but Quinn still reads questions on it, so standing in can be tried there."""
+    while True:
+        time.sleep(3)
+        try:
+            with one:
+                S.tick()
+        except Exception as e:
+            print(f'{F.now()}  stand-in: {e}', flush=True)
+
+
 def do(what: str, id: str, text: str, body: dict | None = None) -> dict:
     text = text.strip()
     if len(text) > WORDS:
@@ -921,6 +947,10 @@ def do(what: str, id: str, text: str, body: dict | None = None) -> dict:
         start('app', 'rebuild', [sys.executable, str(F.HOME / 'factory.py'), 'rebuild'])
         return {'said': f'Rebuilding {F.THING}. How it went is kept in factory/runs/.'}
 
+    if what in ('standin-on', 'standin-off'):                # Quinn answering for the person: the board's switch
+        S.switch(what == 'standin-on')
+        return {'said': 'Quinn answers for you again where your own words settle it.' if what == 'standin-on'
+                else 'Quinn no longer answers for you: questions wait for you, with Quinn’s suggestion beside them.'}
     if what == 'check-all':                                   # Check and continue, for every job the limit stopped
         out = [f'{i[:3]}: {check_and_continue(i)[0]}' for i in {**capped(), **stopped()}]
         if not out:
@@ -946,6 +976,21 @@ def do(what: str, id: str, text: str, body: dict | None = None) -> dict:
         halt(id)
         script('drop', id)
         return {'said': 'Dropped. Its branch is kept.'}
+    if what == 'standin-agree':                               # the person would have answered as Quinn did
+        return {'said': script('agree', id).strip().splitlines()[-1]}
+    if what == 'standin-overrule':                            # their own answer instead: back to intake if nothing is built on it
+        if not text:
+            raise F.Refused('Write your own answer first')
+        j = next(x for x in F.read()['jobs'] if x['id'] == id)
+        back = j['stage'] in ('intake', 'spec') and not j.get('paused')
+        if back:
+            halt(id)
+        out = script('overrule', id, words=text).strip()
+        if back and next(x for x in F.read()['jobs'] if x['id'] == id)['stage'] == 'intake':
+            if session(id, 'answer', f'resume {id}'):
+                return {'said': 'Your answer stands. Intake reads the job again with it.'}
+            return {'said': 'Your answer stands, but no Claude Code was found on this computer to carry it on. In Claude Code: /factory resume'}
+        return {'said': out.splitlines()[-1] if out else 'Noted for Quinn.'}
     if what == 'go':
         script('go', id)
         if next(j for j in F.read()['jobs'] if j['id'] == id)['stage'] == 'on-hold':   # it waits for its other job again
@@ -1078,7 +1123,8 @@ def state(here: bool = True, device: dict | None = None, mark: str = '') -> dict
            'talk': T.summary(), 'test': TEST, 'room': room(), 'asleep': dozing,
            'eta': etas(halted, dozing), 'estimates': {k: F.ledger().get(k) for k in ('levels', 'accuracy')},
            'stopped': {id: at and time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at)) for id, at in halted.items()},
-           'usage': usage(), 'watched': {m: F.why_not(m) for m in F.CONFIG['watch']}, 'lessons': lessons_brief()}
+           'usage': usage(), 'watched': {m: F.why_not(m) for m in F.CONFIG['watch']}, 'lessons': lessons_brief(),
+           'standin': S.brief()}
     if not LOCAL and here:                                    # where other devices find the board, and the code: told here only
         net = network()
         s = share()
@@ -1157,7 +1203,8 @@ class Board(http.server.SimpleHTTPRequestHandler):
         return self.here() or bool(self.device) or (not LOCAL and signed(self.headers.get('Cookie')))
 
     def private(self) -> bool:
-        """A file the board keeps to itself (its code), whoever asks; and the talks, read only through /api/talk."""
+        """A file the board keeps to itself (its code), whoever asks; the talks, read only through /api/talk; and what Quinn
+        keeps of the person (standin/), only through /api/standin."""
         asked = urllib.parse.unquote(self.path.split('?')[0].split('#')[0])
         if '\0' in asked or any(p.startswith('.') for p in asked.split('/')):
             return True
@@ -1166,7 +1213,7 @@ class Board(http.server.SimpleHTTPRequestHandler):
         if at != home and not at.startswith(home + os.sep):
             return True
         while at != home:
-            if os.path.basename(at).startswith('.') or (os.path.isdir(F.TALKS) and os.path.exists(at) and os.path.samefile(at, F.TALKS)):
+            if os.path.basename(at).startswith('.') or any(os.path.isdir(d) and os.path.exists(at) and os.path.samefile(at, d) for d in (F.TALKS, F.STANDIN)):
                 return True
             at = os.path.dirname(at)
         return False
@@ -1242,6 +1289,8 @@ class Board(http.server.SimpleHTTPRequestHandler):
                 return self.answer(200, T.one(id))
             except F.Refused as e:
                 return self.answer(404, {'error': str(e)})
+        if path == '/api/standin':                            # what Quinn answered for the person, and knows of them
+            return self.answer(200, S.full())
         if path == '/api/lessons':
             return self.answer(200, lessons())
         if path == '/api/doing':
@@ -1419,8 +1468,13 @@ def main():
         print("No Claude Code found for config.json's `runner`: decisions are recorded, and a session has to pick them up (/factory resume).", flush=True)
     adopt()
     T.adopt()                                                 # a talk's answer under way when the server stopped: finished
+    S.TEST = TEST
+    S.act = quinn_answers
+    S.adopt()                                                 # Quinn reading a job's questions when the server stopped: finished
     if TEST:                                                  # nothing handed out, no model tested, no starting again as newer code
-        print(f'A test board, of {F.HOME}: it starts no sessions, tests no model and never starts again by itself.', flush=True)
+        threading.Thread(target=test_feed, daemon=True).start()
+        print(f'A test board, of {F.HOME}: it starts no sessions, tests no model and never starts again by itself (Quinn still reads '
+              'the questions of jobs on it, at the price of a turn each).', flush=True)
     else:
         threading.Thread(target=feed, daemon=True).start()
         threading.Thread(target=watched, daemon=True).start()
